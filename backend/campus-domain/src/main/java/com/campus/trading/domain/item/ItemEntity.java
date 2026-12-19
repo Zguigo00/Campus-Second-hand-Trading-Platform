@@ -1,6 +1,8 @@
 package com.campus.trading.domain.item;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -20,6 +22,7 @@ public class ItemEntity {
     private String title;
     private String description;
     private BigDecimal price;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal originalPrice;
     private ItemCondition itemCondition;
     private ItemStatus status;

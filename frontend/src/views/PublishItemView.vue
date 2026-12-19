@@ -11,6 +11,8 @@ import {
 } from '@/api/items'
 import { uploadFileDirectly } from '@/api/media'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
+import { useAuthStore } from '@/stores/auth'
+import { evaluateEditAccess, minEditableStock } from './publishGuard'
 import TurnstileWidget from '@/components/TurnstileWidget.vue'
 import { isTurnstileConfigured } from '@/components/turnstile'
 
@@ -21,6 +23,7 @@ interface UploadedImage {
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 const editId = computed(() => (route.params.id ? Number(route.params.id) : null))
 const isEditMode = computed(() => editId.value !== null && Number.isFinite(editId.value))
@@ -31,6 +34,7 @@ const loading = ref(false)
 const uploading = ref(false)
 const submitting = ref(false)
 const lockedStock = ref(0)
+const initialStock = ref(1)
 const reference = ref<BootstrapReference>({ colleges: [], categories: [], pickupPoints: [] })
 const images = ref<UploadedImage[]>([])
 
@@ -49,6 +53,7 @@ const form = reactive({
 
 const conditionOptions = Object.entries(CONDITION_LABELS) as [ItemCondition, string][]
 const isPartiallyLocked = computed(() => isEditMode.value && lockedStock.value > 0)
+const stockMin = computed(() => (isEditMode.value ? minEditableStock(initialStock.value, lockedStock.value) : 1))
 
 async function handleFileChange(event: Event) {
   const input = event.target as HTMLInputElement
@@ -148,6 +153,12 @@ onMounted(async () => {
     reference.value = await fetchBootstrapReference()
     if (isEditMode.value && editId.value) {
       const detail = await fetchItemDetailApi(editId.value)
+      const access = evaluateEditAccess(detail, auth.user?.id)
+      if (!access.allowed) {
+        ElMessage.error(access.reason || '无权编辑此商品')
+        router.replace({ name: 'item-detail', params: { id: detail.id } })
+        return
+      }
       form.title = detail.title
       form.description = detail.description
       form.price = detail.price
@@ -157,6 +168,7 @@ onMounted(async () => {
       form.collegeId = detail.collegeId
       form.pickupPointId = detail.pickupPointId
       form.stock = detail.stock
+      initialStock.value = detail.stock
       lockedStock.value = detail.lockedStock
       images.value = detail.imageKeys.map((key, idx) => ({
         key,
@@ -203,7 +215,7 @@ onMounted(async () => {
         </el-col>
         <el-col :xs="24" :sm="8">
           <el-form-item label="可售数量（孤品填 1）" required>
-            <el-input-number v-model="form.stock" :min="1" :max="99" style="width: 100%" />
+            <el-input-number v-model="form.stock" :min="stockMin" :max="99" style="width: 100%" />
           </el-form-item>
         </el-col>
       </el-row>

@@ -7,6 +7,7 @@ import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.api.Result;
 import com.campus.trading.common.ratelimit.RateLimit;
 import com.campus.trading.common.ratelimit.RateLimitKeyType;
+import com.campus.trading.domain.auth.TurnstileVerifier;
 import com.campus.trading.domain.item.ItemCondition;
 import com.campus.trading.domain.item.ItemDetailData;
 import com.campus.trading.domain.item.ItemQueryService;
@@ -36,10 +37,16 @@ public class ItemController {
 
     private final ItemService itemService;
     private final ItemQueryService itemQueryService;
+    private final TurnstileVerifier turnstileVerifier;
 
-    public ItemController(ItemService itemService, ItemQueryService itemQueryService) {
+    public ItemController(
+            ItemService itemService,
+            ItemQueryService itemQueryService,
+            TurnstileVerifier turnstileVerifier
+    ) {
         this.itemService = itemService;
         this.itemQueryService = itemQueryService;
+        this.turnstileVerifier = turnstileVerifier;
     }
 
     @GetMapping
@@ -83,6 +90,8 @@ public class ItemController {
             @Valid @RequestBody CreateItemRequest request,
             HttpServletRequest httpRequest
     ) {
+        // Verify Cloudflare Turnstile BEFORE entering @Transactional to avoid holding HikariCP connections
+        turnstileVerifier.verify(request.turnstileToken(), "publish_item", resolveClientIp(httpRequest));
         ItemDetailData created = itemService.createItem(
                 principal.userId(),
                 new ItemService.CreateItemCommand(
@@ -97,8 +106,7 @@ public class ItemController {
                         request.stock(),
                         request.imageKeys(),
                         request.turnstileToken()
-                ),
-                resolveClientIp(httpRequest)
+                )
         );
         return Result.ok(created);
     }

@@ -2,6 +2,7 @@ package com.campus.trading.domain.item;
 
 import com.campus.trading.common.lock.RedisLuaDistributedLock;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -20,7 +21,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 @Service
@@ -37,11 +41,13 @@ public class ItemCacheService implements ItemCacheEvictor {
     private static final int MAX_JITTER_SECONDS = 300;
     private static final Duration NULL_TTL = Duration.ofMinutes(2);
     private static final Duration LOCK_TTL = Duration.ofSeconds(5);
+    private static final long DELAYED_DOUBLE_DELETE_MS = 300L;
 
     private final StringRedisTemplate cacheRedisTemplate;
     private final RedisLuaDistributedLock distributedLock;
     private final ObjectMapper objectMapper;
     private final DefaultRedisScript<List> drainHashScript;
+    private final ScheduledExecutorService delayedEvictExecutor;
 
     public ItemCacheService(
             @Qualifier("cacheRedisTemplate") StringRedisTemplate cacheRedisTemplate,
@@ -54,6 +60,16 @@ public class ItemCacheService implements ItemCacheEvictor {
         this.drainHashScript = new DefaultRedisScript<>();
         this.drainHashScript.setLocation(new ClassPathResource("lua/drain_hash.lua"));
         this.drainHashScript.setResultType(List.class);
+        this.delayedEvictExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "item-cache-double-delete");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        delayedEvictExecutor.shutdown();
     }
 
     public static String detailKey(Long itemId) {
@@ -68,8 +84,15 @@ public class ItemCacheService implements ItemCacheEvictor {
         }
 
         String lockKey = "lock:cache:item:" + itemId;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            Optional<String> lockToken = distributedLock.tryLock(lockKey, LOCK_TTL);
+        for (int attempt = 0; attempt < 5; attempt++) {
+            Optional<String> lockToken;
+            try {
+                lockToken = distributedLock.tryLock(lockKey, LOCK_TTL);
+            } catch (Exception ex) {
+                log.warn("redis-state lock unavailable for item {}, failing open to DB: {}", itemId, ex.getMessage());
+                return loader.get();
+            }
+
             if (lockToken.isPresent()) {
                 try {
                     Optional<Optional<ItemCacheSnapshot>> doubleCheck = readFromCache(key);
@@ -80,11 +103,15 @@ public class ItemCacheService implements ItemCacheEvictor {
                     writeToCache(key, loaded);
                     return loaded;
                 } finally {
-                    distributedLock.unlock(lockKey, lockToken.get());
+                    try {
+                        distributedLock.unlock(lockKey, lockToken.get());
+                    } catch (Exception ex) {
+                        log.warn("Failed to unlock cache mutex for item {}: {}", itemId, ex.getMessage());
+                    }
                 }
             }
             try {
-                Thread.sleep(30L);
+                Thread.sleep(ThreadLocalRandom.current().nextLong(40L, 65L));
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 break;
@@ -107,9 +134,26 @@ public class ItemCacheService implements ItemCacheEvictor {
         }
     }
 
+    public void requeueViewDelta(Long itemId, long delta) {
+        if (delta <= 0) {
+            return;
+        }
+        try {
+            cacheRedisTemplate.opsForHash().increment(VIEW_DELTA_HASH_KEY, String.valueOf(itemId), delta);
+        } catch (Exception ex) {
+            log.warn("Failed to requeue view delta {} for item {}: {}", delta, itemId, ex.getMessage());
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public Map<Long, Long> drainViewDeltas() {
-        List<Object> flat = cacheRedisTemplate.execute(drainHashScript, List.of(VIEW_DELTA_HASH_KEY));
+        List<Object> flat;
+        try {
+            flat = cacheRedisTemplate.execute(drainHashScript, List.of(VIEW_DELTA_HASH_KEY));
+        } catch (Exception ex) {
+            log.warn("Failed to drain view deltas from redis-cache: {}", ex.getMessage());
+            return Map.of();
+        }
         Map<Long, Long> deltas = new LinkedHashMap<>();
         if (flat == null || flat.isEmpty()) {
             return deltas;
@@ -164,11 +208,18 @@ public class ItemCacheService implements ItemCacheEvictor {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    evictNow(itemId);
+                    evictWithDelayedDoubleDelete(itemId);
                 }
             });
         } else {
-            evictNow(itemId);
+            evictWithDelayedDoubleDelete(itemId);
+        }
+    }
+
+    private void evictWithDelayedDoubleDelete(Long itemId) {
+        evictNow(itemId);
+        if (!delayedEvictExecutor.isShutdown()) {
+            delayedEvictExecutor.schedule(() -> evictNow(itemId), DELAYED_DOUBLE_DELETE_MS, TimeUnit.MILLISECONDS);
         }
     }
 

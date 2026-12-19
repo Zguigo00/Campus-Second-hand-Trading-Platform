@@ -111,15 +111,38 @@ class MediaUploadServiceTest {
         MediaUploadEntity orphan1 = uploadRecord(1L, 10L, StorageBucketType.PUBLIC_ITEMS, "items/10/202612/o1.jpg", false);
         MediaUploadEntity orphan2 = uploadRecord(2L, 11L, StorageBucketType.PRIVATE_EVIDENCE, "reports/11/202612/o2.png", false);
         when(mediaUploadMapper.selectList(any())).thenReturn(List.of(orphan1, orphan2));
+        when(mediaUploadMapper.delete(any())).thenReturn(1, 1);
         doThrow(new RuntimeException("S3 transient failure"))
                 .when(storageService).deleteObject(StorageBucketType.PUBLIC_ITEMS, "items/10/202612/o1.jpg");
 
         int cleaned = service.cleanupExpiredOrphans(Duration.ofHours(24));
 
         assertThat(cleaned).isEqualTo(1);
-        verify(mediaUploadMapper, never()).deleteById(1L);
         verify(storageService).deleteObject(StorageBucketType.PRIVATE_EVIDENCE, "reports/11/202612/o2.png");
-        verify(mediaUploadMapper).deleteById(2L);
+    }
+
+    @Test
+    void cleanupSkipsStorageDeleteWhenRecordWasBoundConcurrently() {
+        MediaUploadEntity racing = uploadRecord(3L, 10L, StorageBucketType.PUBLIC_ITEMS, "items/10/202612/live.jpg", false);
+        when(mediaUploadMapper.selectList(any())).thenReturn(List.of(racing));
+        when(mediaUploadMapper.delete(any())).thenReturn(0);
+
+        int cleaned = service.cleanupExpiredOrphans(Duration.ofHours(24));
+
+        assertThat(cleaned).isZero();
+        verify(storageService, never()).deleteObject(any(), any());
+    }
+
+    @Test
+    void validateAndBindKeysRejectsExpiredUnboundUploadOlderThan23Hours() {
+        MediaUploadEntity staleUnbound = uploadRecord(4L, 10L, StorageBucketType.PUBLIC_ITEMS, "items/10/202612/old.jpg", false);
+        staleUnbound.setCreatedAt(LocalDateTime.now().minusHours(24));
+        when(mediaUploadMapper.selectList(any())).thenReturn(List.of(staleUnbound));
+
+        assertThatThrownBy(() -> service.validateAndBindKeys(10L, StorageBucketType.PUBLIC_ITEMS, List.of("items/10/202612/old.jpg")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
     }
 
     private MediaUploadEntity uploadRecord(Long id, Long ownerId, StorageBucketType bucket, String key, boolean bound) {
@@ -131,7 +154,7 @@ class MediaUploadServiceTest {
         entity.setContentType("image/png");
         entity.setContentLength(1024L);
         entity.setBound(bound);
-        entity.setCreatedAt(LocalDateTime.now().minusHours(25));
+        entity.setCreatedAt(LocalDateTime.now().minusMinutes(5));
         return entity;
     }
 }

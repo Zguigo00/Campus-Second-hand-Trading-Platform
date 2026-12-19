@@ -140,6 +140,25 @@ class ItemCacheServiceTest {
         verify(cacheRedisTemplate).delete(ItemCacheService.detailKey(105L));
     }
 
+    @Test
+    void failsOpenToDatabaseWhenStateRedisLockThrowsException() {
+        when(valueOps.get(ItemCacheService.detailKey(106L))).thenReturn(null);
+        when(distributedLock.tryLock(eq("lock:cache:item:106"), any(Duration.class)))
+                .thenThrow(new RuntimeException("redis-state down"));
+
+        ItemCacheSnapshot snapshot = sampleSnapshot(106L, ItemStatus.ON_SALE);
+        Optional<ItemCacheSnapshot> result = cacheService.getOrLoad(106L, () -> Optional.of(snapshot));
+
+        assertThat(result).isPresent();
+        assertThat(result.get().id()).isEqualTo(106L);
+    }
+
+    @Test
+    void requeueViewDeltaPushesFailedDeltaBackToRedisHash() {
+        cacheService.requeueViewDelta(107L, 8L);
+        verify(hashOps).increment(ItemCacheService.VIEW_DELTA_HASH_KEY, "107", 8L);
+    }
+
     private ItemCacheSnapshot sampleSnapshot(Long id, ItemStatus status) {
         return new ItemCacheSnapshot(
                 id, 10L, "张三", 100,

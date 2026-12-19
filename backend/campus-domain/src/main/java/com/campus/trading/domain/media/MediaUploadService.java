@@ -1,6 +1,7 @@
 package com.campus.trading.domain.media;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.campus.trading.common.api.ErrorCode;
 import com.campus.trading.common.exception.BusinessException;
@@ -26,6 +27,7 @@ import java.util.stream.Collectors;
 public class MediaUploadService {
 
     private static final Logger log = LoggerFactory.getLogger(MediaUploadService.class);
+    private static final Duration MAX_UNBOUND_BIND_AGE = Duration.ofHours(23);
 
     private final MediaUploadMapper mediaUploadMapper;
     private final StorageService storageService;
@@ -77,6 +79,8 @@ public class MediaUploadService {
         Map<String, MediaUploadEntity> byKey = records.stream()
                 .collect(Collectors.toMap(MediaUploadEntity::getObjectKey, Function.identity(), (a, b) -> a));
 
+        LocalDateTime bindCutoff = LocalDateTime.now(AuthService.APP_ZONE).minus(MAX_UNBOUND_BIND_AGE);
+
         for (String key : uniqueKeys) {
             MediaUploadEntity record = byKey.get(key);
             if (record == null) {
@@ -87,6 +91,11 @@ public class MediaUploadService {
             }
             if (record.getBucketType() != expectedBucket) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "Uploaded media key bucket mismatch");
+            }
+            if (!Boolean.TRUE.equals(record.getBound())
+                    && record.getCreatedAt() != null
+                    && record.getCreatedAt().isBefore(bindCutoff)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "Uploaded media key has expired, please re-upload");
             }
         }
 
@@ -116,8 +125,13 @@ public class MediaUploadService {
         int deletedCount = 0;
         for (MediaUploadEntity orphan : orphans) {
             try {
+                int claimed = mediaUploadMapper.delete(new QueryWrapper<MediaUploadEntity>()
+                        .eq("id", orphan.getId())
+                        .eq("bound", false));
+                if (claimed == 0) {
+                    continue;
+                }
                 storageService.deleteObject(orphan.getBucketType(), orphan.getObjectKey());
-                mediaUploadMapper.deleteById(orphan.getId());
                 deletedCount++;
             } catch (Exception ex) {
                 log.warn("Failed to cleanup orphan media object {}: {}", orphan.getObjectKey(), ex.getMessage());

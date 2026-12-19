@@ -34,7 +34,8 @@ public class ItemViewSyncScheduler {
                 itemMapper.incrementViewCount(entry.getKey(), entry.getValue());
                 synced++;
             } catch (Exception ex) {
-                log.warn("Failed to flush view count delta {} for item {}: {}", entry.getValue(), entry.getKey(), ex.getMessage());
+                log.warn("Failed to flush view count delta {} for item {}, re-queuing: {}", entry.getValue(), entry.getKey(), ex.getMessage());
+                itemCacheService.requeueViewDelta(entry.getKey(), entry.getValue());
             }
         }
         log.debug("Flushed view counts for {} items", synced);

@@ -7,7 +7,6 @@ import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.exception.BusinessException;
 import com.campus.trading.common.sensitive.DfaSensitiveWordFilter;
 import com.campus.trading.domain.auth.AuthService;
-import com.campus.trading.domain.auth.TurnstileVerifier;
 import com.campus.trading.domain.media.MediaUploadService;
 import com.campus.trading.domain.storage.StorageBucketType;
 import com.campus.trading.domain.storage.StorageService;
@@ -28,7 +27,6 @@ public class ItemService {
     private final ItemImageMapper itemImageMapper;
     private final MediaUploadService mediaUploadService;
     private final DfaSensitiveWordFilter sensitiveWordFilter;
-    private final TurnstileVerifier turnstileVerifier;
     private final StorageService storageService;
     private final ItemCacheEvictor cacheEvictor;
 
@@ -37,7 +35,6 @@ public class ItemService {
             ItemImageMapper itemImageMapper,
             MediaUploadService mediaUploadService,
             DfaSensitiveWordFilter sensitiveWordFilter,
-            TurnstileVerifier turnstileVerifier,
             StorageService storageService,
             ItemCacheEvictor cacheEvictor
     ) {
@@ -45,14 +42,12 @@ public class ItemService {
         this.itemImageMapper = itemImageMapper;
         this.mediaUploadService = mediaUploadService;
         this.sensitiveWordFilter = sensitiveWordFilter;
-        this.turnstileVerifier = turnstileVerifier;
         this.storageService = storageService;
         this.cacheEvictor = cacheEvictor;
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public ItemDetailData createItem(Long sellerId, CreateItemCommand cmd, String remoteIp) {
-        turnstileVerifier.verify(cmd.turnstileToken(), "publish_item", remoteIp);
+    public ItemDetailData createItem(Long sellerId, CreateItemCommand cmd) {
         validateCommonFields(cmd.title(), cmd.description(), cmd.price(), cmd.originalPrice(), cmd.stock(), cmd.imageKeys());
 
         List<String> keys = cmd.imageKeys().stream().map(String::trim).toList();
@@ -91,10 +86,10 @@ public class ItemService {
         if (item.getStatus() == ItemStatus.SOLD || item.getStatus() == ItemStatus.REMOVED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Item in terminal state cannot be modified");
         }
-
         if (cmd.stock() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Stock is required");
         }
+
         List<String> newKeys = cmd.imageKeys() != null
                 ? cmd.imageKeys().stream().map(k -> k == null ? "" : k.trim()).toList()
                 : List.of();
@@ -106,6 +101,8 @@ public class ItemService {
                 .toList();
 
         boolean hasActiveLockedOrders = item.getLockedStock() != null && item.getLockedStock() > 0;
+        LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
+
         if (hasActiveLockedOrders) {
             boolean coreChanged = !Objects.equals(item.getTitle(), cmd.title() != null ? cmd.title().trim() : null)
                     || !Objects.equals(item.getDescription(), cmd.description() != null ? cmd.description().trim() : null)
@@ -122,38 +119,63 @@ public class ItemService {
             if (cmd.stock() < item.getStock()) {
                 throw new BusinessException(ErrorCode.CONFLICT, "Cannot decrease stock while active orders exist");
             }
+            ItemStatus nextStatus = (item.getStatus() == ItemStatus.LOCKED && cmd.stock() > 0)
+                    ? ItemStatus.ON_SALE
+                    : item.getStatus();
+
+            ItemEntity patch = new ItemEntity();
+            patch.setId(itemId);
+            patch.setVersion(item.getVersion());
+            patch.setStock(cmd.stock());
+            patch.setStatus(nextStatus);
+            patch.setOriginalPrice(item.getOriginalPrice());
+            patch.setUpdatedAt(now);
+
+            requireOptimisticUpdate(patch);
+
             item.setStock(cmd.stock());
-            if (item.getStatus() == ItemStatus.LOCKED && cmd.stock() > 0) {
-                item.setStatus(ItemStatus.ON_SALE);
-            }
-            item.setUpdatedAt(LocalDateTime.now(AuthService.APP_ZONE));
-            itemMapper.updateById(item);
+            item.setStatus(nextStatus);
+            item.setUpdatedAt(now);
             cacheEvictor.evictItemAfterCommit(itemId);
             return toDetailData(item, existingKeys);
         }
 
         validateCommonFields(cmd.title(), cmd.description(), cmd.price(), cmd.originalPrice(), cmd.stock(), cmd.imageKeys());
-
         mediaUploadService.validateAndBindKeys(sellerId, StorageBucketType.PUBLIC_ITEMS, newKeys);
 
-        LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
-        item.setCategoryId(cmd.categoryId());
-        item.setCollegeId(cmd.collegeId());
-        item.setPickupPointId(cmd.pickupPointId());
-        item.setTitle(cmd.title().trim());
-        item.setDescription(cmd.description().trim());
-        item.setPrice(cmd.price());
-        item.setOriginalPrice(cmd.originalPrice());
-        item.setItemCondition(cmd.itemCondition());
-        item.setStock(cmd.stock());
-        item.setCoverImageKey(newKeys.get(0));
-        item.setUpdatedAt(now);
-        itemMapper.updateById(item);
+        ItemEntity patch = new ItemEntity();
+        patch.setId(itemId);
+        patch.setVersion(item.getVersion());
+        patch.setCategoryId(cmd.categoryId());
+        patch.setCollegeId(cmd.collegeId());
+        patch.setPickupPointId(cmd.pickupPointId());
+        patch.setTitle(cmd.title().trim());
+        patch.setDescription(cmd.description().trim());
+        patch.setPrice(cmd.price());
+        patch.setOriginalPrice(cmd.originalPrice());
+        patch.setItemCondition(cmd.itemCondition());
+        patch.setStock(cmd.stock());
+        patch.setCoverImageKey(newKeys.get(0));
+        patch.setUpdatedAt(now);
+
+        requireOptimisticUpdate(patch);
 
         if (!existingKeys.equals(newKeys)) {
             itemImageMapper.delete(new LambdaQueryWrapper<ItemImageEntity>().eq(ItemImageEntity::getItemId, itemId));
             saveImages(itemId, newKeys, now);
         }
+
+        item.setCategoryId(patch.getCategoryId());
+        item.setCollegeId(patch.getCollegeId());
+        item.setPickupPointId(patch.getPickupPointId());
+        item.setTitle(patch.getTitle());
+        item.setDescription(patch.getDescription());
+        item.setPrice(patch.getPrice());
+        item.setOriginalPrice(patch.getOriginalPrice());
+        item.setItemCondition(patch.getItemCondition());
+        item.setStock(patch.getStock());
+        item.setCoverImageKey(patch.getCoverImageKey());
+        item.setUpdatedAt(now);
 
         cacheEvictor.evictItemAfterCommit(itemId);
         return toDetailData(item, newKeys);
@@ -168,9 +190,16 @@ public class ItemService {
         if (item.getStatus() == ItemStatus.SOLD || item.getStatus() == ItemStatus.REMOVED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Item cannot be taken off shelf in current state");
         }
+        LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
+        ItemEntity patch = new ItemEntity();
+        patch.setId(itemId);
+        patch.setVersion(item.getVersion());
+        patch.setStatus(ItemStatus.OFF_SHELF);
+        patch.setOriginalPrice(item.getOriginalPrice());
+        patch.setUpdatedAt(now);
+
+        requireOptimisticUpdate(patch);
         item.setStatus(ItemStatus.OFF_SHELF);
-        item.setUpdatedAt(LocalDateTime.now(AuthService.APP_ZONE));
-        itemMapper.updateById(item);
         cacheEvictor.evictItemAfterCommit(itemId);
     }
 
@@ -186,9 +215,16 @@ public class ItemService {
         if (item.getStock() == null || item.getStock() <= 0) {
             throw new BusinessException(ErrorCode.CONFLICT, "Cannot relist item with zero available stock");
         }
+        LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
+        ItemEntity patch = new ItemEntity();
+        patch.setId(itemId);
+        patch.setVersion(item.getVersion());
+        patch.setStatus(ItemStatus.ON_SALE);
+        patch.setOriginalPrice(item.getOriginalPrice());
+        patch.setUpdatedAt(now);
+
+        requireOptimisticUpdate(patch);
         item.setStatus(ItemStatus.ON_SALE);
-        item.setUpdatedAt(LocalDateTime.now(AuthService.APP_ZONE));
-        itemMapper.updateById(item);
         cacheEvictor.evictItemAfterCommit(itemId);
     }
 
@@ -206,6 +242,13 @@ public class ItemService {
                 .map(this::toSummaryData)
                 .toList();
         return new PageResult<>(records, result.getTotal(), result.getCurrent(), result.getSize());
+    }
+
+    private void requireOptimisticUpdate(ItemEntity patch) {
+        int affected = itemMapper.updateById(patch);
+        if (affected != 1) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Item was modified concurrently, please retry");
+        }
     }
 
     private ItemEntity requireOwnedItem(Long sellerId, Long itemId) {

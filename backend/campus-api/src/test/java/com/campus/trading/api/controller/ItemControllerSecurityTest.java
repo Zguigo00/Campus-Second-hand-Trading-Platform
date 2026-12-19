@@ -5,10 +5,12 @@ import com.campus.trading.api.config.SecurityConfig;
 import com.campus.trading.api.security.JwtAuthenticationFilter;
 import com.campus.trading.common.api.ErrorCode;
 import com.campus.trading.common.api.PageResult;
+import com.campus.trading.common.exception.BusinessException;
 import com.campus.trading.common.security.JwtProperties;
 import com.campus.trading.common.security.JwtTokenProvider;
 import com.campus.trading.common.web.TraceIdFilter;
 import com.campus.trading.domain.auth.AuthService;
+import com.campus.trading.domain.auth.TurnstileVerifier;
 import com.campus.trading.domain.item.ItemCondition;
 import com.campus.trading.domain.item.ItemDetailData;
 import com.campus.trading.domain.item.ItemQueryService;
@@ -57,6 +59,19 @@ class ItemControllerSecurityTest {
 
     @MockitoBean
     private ItemQueryService itemQueryService;
+
+    @MockitoBean
+    private TurnstileVerifier turnstileVerifier;
+
+    @Test
+    void missingOrHiddenItemReturns404() throws Exception {
+        when(itemQueryService.getItemDetail(eq(999L), eq(null), eq(false)))
+                .thenThrow(new BusinessException(ErrorCode.NOT_FOUND, "Item not found"));
+
+        mockMvc.perform(get("/api/items/999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.getCode()));
+    }
 
     @Test
     void publicSearchHotAndDetailAreAccessibleWithoutAuth() throws Exception {

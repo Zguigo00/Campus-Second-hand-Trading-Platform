@@ -82,6 +82,21 @@ class ItemQueryServiceTest {
         // Admin -> visible
         ItemDetailData forAdmin = queryService.getItemDetail(201L, 1L, true);
         assertThat(forAdmin.id()).isEqualTo(201L);
+
+        // REMOVED item -> hidden from non-owner, visible to admin
+        ItemCacheSnapshot removed = new ItemCacheSnapshot(
+                203L, 10L, "卖家甲", 102,
+                1L, 1L, 1L,
+                "违规下架商品", "描述", new BigDecimal("50.00"), null,
+                ItemCondition.GOOD, ItemStatus.REMOVED, 1, 0, 5L,
+                List.of("items/10/202612/r.jpg"), LocalDateTime.now(), LocalDateTime.now()
+        );
+        when(itemCacheService.getOrLoad(eq(203L), any())).thenReturn(Optional.of(removed));
+        assertThatThrownBy(() -> queryService.getItemDetail(203L, 99L, false))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.NOT_FOUND);
+        assertThat(queryService.getItemDetail(203L, 1L, true).status()).isEqualTo(ItemStatus.REMOVED);
     }
 
     @Test

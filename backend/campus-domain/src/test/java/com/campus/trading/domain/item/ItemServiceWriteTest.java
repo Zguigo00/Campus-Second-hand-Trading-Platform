@@ -56,12 +56,12 @@ class ItemServiceWriteTest {
     void setUp() {
         sensitiveWordFilter = new DfaSensitiveWordFilter(List.of("刷单", "代考"));
         lenient().when(storageService.buildPublicUrl(any())).thenAnswer(inv -> "https://img.example.com/" + inv.getArgument(0));
+        lenient().when(itemMapper.updateById(any(ItemEntity.class))).thenReturn(1);
         itemService = new ItemService(
                 itemMapper,
                 itemImageMapper,
                 mediaUploadService,
                 sensitiveWordFilter,
-                turnstileVerifier,
                 storageService,
                 cacheEvictor
         );
@@ -80,7 +80,7 @@ class ItemServiceWriteTest {
                 "tok"
         );
 
-        assertThatThrownBy(() -> itemService.createItem(10L, cmd, "127.0.0.1"))
+        assertThatThrownBy(() -> itemService.createItem(10L, cmd))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
@@ -107,9 +107,8 @@ class ItemServiceWriteTest {
                 "turnstile-tok"
         );
 
-        ItemDetailData created = itemService.createItem(10L, cmd, "203.0.113.5");
+        ItemDetailData created = itemService.createItem(10L, cmd);
 
-        verify(turnstileVerifier).verify("turnstile-tok", "publish_item", "203.0.113.5");
         verify(mediaUploadService).validateAndBindKeys(
                 10L, StorageBucketType.PUBLIC_ITEMS, List.of("items/10/202612/cover.jpg", "items/10/202612/inner.jpg")
         );
@@ -207,6 +206,64 @@ class ItemServiceWriteTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    void optimisticLockConflictThrowsConflictAndDoesNotMutateImages() {
+        ItemEntity existing = sampleItem(901L, 10L, ItemStatus.ON_SALE, 1, 0);
+        when(itemMapper.selectById(901L)).thenReturn(existing);
+        when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(901L, "items/10/202612/old.jpg", 0)));
+        when(itemMapper.updateById(any(ItemEntity.class))).thenReturn(0);
+
+        ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
+                "修改标题", "修改描述信息", new BigDecimal("50.00"), null,
+                ItemCondition.GOOD, 1L, 1L, 1L, 1, List.of("items/10/202612/new.jpg")
+        );
+
+        assertThatThrownBy(() -> itemService.updateItem(10L, 901L, cmd))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        verify(itemImageMapper, never()).delete(any());
+        verify(itemImageMapper, never()).insert(any(ItemImageEntity.class));
+        verify(cacheEvictor, never()).evictItemAfterCommit(901L);
+    }
+
+    @Test
+    void nonOwnerCannotOffShelfOrOnShelfItem() {
+        ItemEntity existing = sampleItem(902L, 10L, ItemStatus.ON_SALE, 1, 0);
+        when(itemMapper.selectById(902L)).thenReturn(existing);
+
+        assertThatThrownBy(() -> itemService.offShelf(99L, 902L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        assertThatThrownBy(() -> itemService.onShelf(99L, 902L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void updateItemDoesNotOverwriteConcurrentViewCountIncrement() {
+        ItemEntity existing = sampleItem(903L, 10L, ItemStatus.ON_SALE, 2, 0);
+        existing.setViewCount(42L);
+        when(itemMapper.selectById(903L)).thenReturn(existing);
+        when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(903L, "items/10/202612/1.jpg", 0)));
+
+        ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
+                "更新标题", "更新描述文本", new BigDecimal("21.00"), null,
+                ItemCondition.LIKE_NEW, 1L, 1L, 1L, 2, List.of("items/10/202612/1.jpg")
+        );
+
+        itemService.updateItem(10L, 903L, cmd);
+
+        ArgumentCaptor<ItemEntity> captor = ArgumentCaptor.forClass(ItemEntity.class);
+        verify(itemMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getViewCount()).isNull();
+        assertThat(captor.getValue().getLockedStock()).isNull();
     }
 
     private ItemEntity sampleItem(Long id, Long sellerId, ItemStatus status, int stock, int lockedStock) {
