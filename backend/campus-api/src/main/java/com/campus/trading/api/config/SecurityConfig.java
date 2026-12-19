@@ -62,7 +62,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/health", "/actuator/health", "/ws").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/items/mine").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/reference/bootstrap", "/api/items", "/api/items/hot", "/api/items/{id}", "/api/items/{id}/comments", "/api/users/{id}/reviews").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/reference/bootstrap", "/api/reference/announcements", "/api/items", "/api/items/hot", "/api/items/{id}", "/api/items/{id}/comments", "/api/users/{id}/reviews").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()

@@ -2,10 +2,12 @@ package com.campus.trading.api.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.trading.common.api.Result;
+import com.campus.trading.domain.reference.AnnouncementEntity;
 import com.campus.trading.domain.reference.CategoryEntity;
 import com.campus.trading.domain.reference.CategoryMapper;
 import com.campus.trading.domain.reference.CollegeEntity;
 import com.campus.trading.domain.reference.CollegeMapper;
+import com.campus.trading.domain.reference.GovernanceReferenceService;
 import com.campus.trading.domain.reference.PickupPointEntity;
 import com.campus.trading.domain.reference.PickupPointMapper;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,15 +23,23 @@ public class ReferenceController {
     private final CollegeMapper collegeMapper;
     private final CategoryMapper categoryMapper;
     private final PickupPointMapper pickupPointMapper;
+    private final GovernanceReferenceService governanceReferenceService;
 
     public ReferenceController(
             CollegeMapper collegeMapper,
             CategoryMapper categoryMapper,
-            PickupPointMapper pickupPointMapper
+            PickupPointMapper pickupPointMapper,
+            GovernanceReferenceService governanceReferenceService
     ) {
         this.collegeMapper = collegeMapper;
         this.categoryMapper = categoryMapper;
         this.pickupPointMapper = pickupPointMapper;
+        this.governanceReferenceService = governanceReferenceService;
+    }
+
+    @GetMapping("/announcements")
+    public Result<List<AnnouncementEntity>> announcements() {
+        return Result.ok(governanceReferenceService.listPublishedAnnouncements());
     }
 
     @GetMapping("/bootstrap")
