@@ -95,6 +95,10 @@ async function handleSubmit() {
     ElMessage.warning('请填写有效的商品标价')
     return
   }
+  if (form.originalPrice !== undefined && form.originalPrice !== null && form.originalPrice < 0.01) {
+    ElMessage.warning('原价需大于 0 元，或留空不填')
+    return
+  }
   if (!form.categoryId) {
     ElMessage.warning('请选择商品分类')
     return
@@ -197,7 +201,7 @@ onMounted(async () => {
       class="mb-16"
     />
 
-    <el-form label-position="top" @submit.prevent="handleSubmit">
+    <el-form label-position="top" novalidate @submit.prevent="handleSubmit">
       <el-form-item label="商品标题" required>
         <el-input v-model="form.title" maxlength="120" show-word-limit :disabled="isPartiallyLocked" />
       </el-form-item>
@@ -205,12 +209,32 @@ onMounted(async () => {
       <el-row :gutter="16">
         <el-col :xs="24" :sm="8">
           <el-form-item label="标价（元 · 线下交易）" required>
-            <el-input-number v-model="form.price" :min="0.01" :precision="2" :disabled="isPartiallyLocked" style="width: 100%" />
+            <el-input-number
+              v-model="form.price"
+              :min="0.01"
+              :max="999999.99"
+              :step="0.01"
+              :precision="2"
+              :controls="false"
+              placeholder="如：25 或 19.9"
+              :disabled="isPartiallyLocked"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="8">
           <el-form-item label="原价（可选）">
-            <el-input-number v-model="form.originalPrice" :min="0.01" :precision="2" :disabled="isPartiallyLocked" style="width: 100%" />
+            <el-input-number
+              v-model="form.originalPrice"
+              :min="0.01"
+              :max="999999.99"
+              :step="0.01"
+              :precision="2"
+              :controls="false"
+              placeholder="选填，如：58"
+              :disabled="isPartiallyLocked"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="8">

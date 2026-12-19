@@ -150,6 +150,7 @@ onMounted(async () => {
         <el-input-number
           v-model="filters.minPrice"
           :min="0"
+          :step="0.01"
           :controls="false"
           placeholder="最低 ¥"
           size="small"
@@ -159,6 +160,7 @@ onMounted(async () => {
         <el-input-number
           v-model="filters.maxPrice"
           :min="0"
+          :step="0.01"
           :controls="false"
           placeholder="最高 ¥"
           size="small"
