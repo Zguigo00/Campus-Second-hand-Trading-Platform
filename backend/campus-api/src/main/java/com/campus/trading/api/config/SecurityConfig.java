@@ -59,7 +59,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/health", "/actuator/health").permitAll()
+                        .requestMatchers("/api/health", "/actuator/health", "/ws").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/items/mine").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/reference/bootstrap", "/api/items", "/api/items/hot", "/api/items/{id}", "/api/items/{id}/comments").permitAll()
