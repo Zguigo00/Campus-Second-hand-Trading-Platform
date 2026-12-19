@@ -47,6 +47,15 @@ app:
       email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
       password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
       nickname: ${APP_BOOTSTRAP_ADMIN_NICKNAME:学院管理员}
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
+    region: ${STORAGE_REGION:auto}
+    access-key: ${STORAGE_ACCESS_KEY:minioadmin}
+    secret-key: ${STORAGE_SECRET_KEY:minioadmin123}
+    public-bucket: ${STORAGE_PUBLIC_BUCKET:campus-items-public}
+    private-bucket: ${STORAGE_PRIVATE_BUCKET:campus-evidence-private}
+    public-base-url: ${STORAGE_PUBLIC_BASE_URL:http://localhost:9000/campus-items-public}
+    path-style-access: ${STORAGE_PATH_STYLE:true}
   redis:
     cache:
       host: ${REDIS_CACHE_HOST:localhost}
