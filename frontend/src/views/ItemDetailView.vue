@@ -19,6 +19,7 @@ import {
 } from '@/api/comments'
 import { createOrderApi, issueIdempotencyTokenApi } from '@/api/orders'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
+import ReportDialog from '@/components/ReportDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   formatDateTime,
@@ -44,6 +45,7 @@ const orderPickupPointId = ref<number | null>(null)
 const orderMeetupNote = ref('')
 
 const openingChat = ref(false)
+const reportDialogVisible = ref(false)
 const loadingComments = ref(false)
 const submittingComment = ref(false)
 const comments = ref<ItemComment[]>([])
@@ -302,10 +304,19 @@ function canDeleteComment(c: ItemComment): boolean {
   return auth.user.id === c.userId || auth.isAdmin
 }
 
+function handleOpenReportItem() {
+  if (!auth.isAuthenticated) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  reportDialogVisible.value = true
+}
+
 watch(
   () => route.params.id,
   () => {
     orderDialogVisible.value = false
+    reportDialogVisible.value = false
     commentLoadSeq++
     comments.value = []
     commentTotal.value = 0
@@ -400,6 +411,9 @@ onMounted(loadDetail)
                 @click="handleContactSeller"
               >
                 联系卖家私聊
+              </el-button>
+              <el-button size="large" type="danger" text @click="handleOpenReportItem">
+                举报商品
               </el-button>
             </template>
           </div>
@@ -531,6 +545,14 @@ onMounted(loadDetail)
         </el-button>
       </template>
     </el-dialog>
+
+    <ReportDialog
+      v-if="item"
+      v-model="reportDialogVisible"
+      target-type="ITEM"
+      :target-id="item.id"
+      :target-title="item.title"
+    />
   </div>
 </template>
 

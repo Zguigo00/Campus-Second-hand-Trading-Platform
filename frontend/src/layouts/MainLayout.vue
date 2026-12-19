@@ -87,6 +87,9 @@ async function handleLogout() {
                 通知
               </el-badge>
             </router-link>
+            <router-link v-if="auth.isAdmin" to="/admin" class="nav-link admin-link">
+              治理后台
+            </router-link>
             <router-link to="/me" class="nav-link">
               {{ auth.user?.nickname || '个人中心' }}
             </router-link>

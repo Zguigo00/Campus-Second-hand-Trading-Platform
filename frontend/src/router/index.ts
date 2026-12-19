@@ -12,6 +12,8 @@ import MyOrdersView from '@/views/MyOrdersView.vue'
 import OrderDetailView from '@/views/OrderDetailView.vue'
 import ChatView from '@/views/ChatView.vue'
 import NotificationsView from '@/views/NotificationsView.vue'
+import AdminConsoleView from '@/views/AdminConsoleView.vue'
+import { evaluateAdminAccess } from '@/views/adminGuard'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -29,6 +31,7 @@ const router = createRouter({
         { path: 'orders/:id', name: 'order-detail', component: OrderDetailView, meta: { requiresAuth: true } },
         { path: 'chat', name: 'chat', component: ChatView, meta: { requiresAuth: true } },
         { path: 'notifications', name: 'notifications', component: NotificationsView, meta: { requiresAuth: true } },
+        { path: 'admin', name: 'admin', component: AdminConsoleView, meta: { requiresAuth: true, requiresAdmin: true } },
         { path: 'login', name: 'login', component: LoginView },
         { path: 'register', name: 'register', component: RegisterView },
         {
@@ -46,6 +49,15 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   if (auth.isAuthenticated && !auth.user) {
     await auth.loadProfile()
+  }
+  if (to.meta.requiresAdmin) {
+    const decision = evaluateAdminAccess(auth.isAuthenticated, auth.user?.role)
+    if (decision === 'LOGIN') {
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+    if (decision === 'FORBIDDEN') {
+      return { name: 'home' }
+    }
   }
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     return { name: 'login', query: { redirect: to.fullPath } }

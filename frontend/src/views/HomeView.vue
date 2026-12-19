@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
+import {
+  fetchAnnouncementsApi,
+  fetchBootstrapReference,
+  type AnnouncementItem,
+  type BootstrapReference
+} from '@/api/reference'
 import {
   CONDITION_LABELS,
   fetchHotItemsApi,
@@ -16,6 +21,7 @@ const router = useRouter()
 const loading = ref(false)
 const loadError = ref('')
 const reference = ref<BootstrapReference>({ colleges: [], categories: [], pickupPoints: [] })
+const announcements = ref<AnnouncementItem[]>([])
 const hotItems = ref<ItemSummary[]>([])
 const items = ref<ItemSummary[]>([])
 const total = ref(0)
@@ -88,9 +94,14 @@ function pickupName(id: number) {
 
 onMounted(async () => {
   try {
-    const [refRes, hotRes] = await Promise.all([fetchBootstrapReference(), fetchHotItemsApi(4)])
+    const [refRes, hotRes, annRes] = await Promise.all([
+      fetchBootstrapReference(),
+      fetchHotItemsApi(4),
+      fetchAnnouncementsApi().catch(() => [])
+    ])
     reference.value = refRes
     hotItems.value = hotRes
+    announcements.value = annRes
   } catch {
     // Error handled gracefully by loadItems
   }
@@ -110,6 +121,17 @@ onMounted(async () => {
   </section>
 
   <el-alert v-if="loadError" :title="loadError" type="info" show-icon class="mt-16" />
+
+  <el-alert
+    v-for="ann in announcements.slice(0, 2)"
+    :key="ann.id"
+    type="warning"
+    show-icon
+    :closable="false"
+    :title="`${ann.pinned ? '【置顶公告】' : '【校内公告】'}${ann.title}`"
+    :description="ann.content"
+    class="mt-16"
+  />
 
   <el-card shadow="never" class="mt-16">
     <div class="filter-grid">

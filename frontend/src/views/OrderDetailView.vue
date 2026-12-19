@@ -21,6 +21,7 @@ import {
   listOrderReviewsApi,
   type OrderReview
 } from '@/api/reviews'
+import ReportDialog from '@/components/ReportDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, getAvailableOrderActions } from './orderActions'
 import { canSubmitOrderReview, creditDeltaLabel } from './reviewHelper'
@@ -37,6 +38,7 @@ const pickupPoints = ref<PickupPointItem[]>([])
 const confirmDialogVisible = ref(false)
 const confirmPickupPointId = ref<number | null>(null)
 const confirmMeetupNote = ref('')
+const reportDialogVisible = ref(false)
 
 const sellerVerifyCodeInput = ref('')
 const reviews = ref<OrderReview[]>([])
@@ -334,6 +336,7 @@ watch(
   () => {
     sellerVerifyCodeInput.value = ''
     confirmDialogVisible.value = false
+    reportDialogVisible.value = false
     reviewLoadSeq++
     reviews.value = []
     reviewsLoadError.value = false
@@ -484,6 +487,7 @@ onMounted(loadOrder)
         </template>
 
         <el-button plain @click="handleOpenOrderChat">私聊沟通</el-button>
+        <el-button type="danger" text @click="reportDialogVisible = true">订单纠纷申诉 / 举报</el-button>
       </div>
     </el-card>
 
@@ -564,6 +568,14 @@ onMounted(loadOrder)
         <el-button type="primary" :loading="submitting" @click="handleSellerConfirm">确认接单</el-button>
       </template>
     </el-dialog>
+
+    <ReportDialog
+      v-if="order"
+      v-model="reportDialogVisible"
+      target-type="ORDER"
+      :target-id="order.id"
+      :target-title="`订单 ${order.orderNo}（${order.itemTitle}）`"
+    />
   </div>
 </template>
 
