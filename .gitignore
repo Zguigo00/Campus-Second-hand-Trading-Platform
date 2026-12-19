@@ -1,5 +1,6 @@
 # Workspace & local tooling
 .superpowers/
+docs/superpowers/
 .env
 .env.local
 .env.*.local

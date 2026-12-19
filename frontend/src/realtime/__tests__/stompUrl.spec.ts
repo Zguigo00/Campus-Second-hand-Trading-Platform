@@ -3,8 +3,8 @@ import { buildStompBrokerUrl } from '../stompClient'
 
 describe('buildStompBrokerUrl', () => {
   it('converts https API base URL to wss /ws without query params', () => {
-    const url = buildStompBrokerUrl('https://campus-api.zguigo.shop', 'https://campus.zguigo.shop')
-    expect(url).toBe('wss://campus-api.zguigo.shop/ws')
+    const url = buildStompBrokerUrl('https://api.campus.example.com', 'https://campus.example.com')
+    expect(url).toBe('wss://api.campus.example.com/ws')
     expect(url).not.toContain('?')
     expect(url).not.toContain('token')
   })
@@ -17,6 +17,6 @@ describe('buildStompBrokerUrl', () => {
 
   it('falls back to current window origin when API base URL is blank', () => {
     expect(buildStompBrokerUrl('', 'http://localhost:5173')).toBe('ws://localhost:5173/ws')
-    expect(buildStompBrokerUrl('', 'https://campus.zguigo.shop')).toBe('wss://campus.zguigo.shop/ws')
+    expect(buildStompBrokerUrl('', 'https://campus.example.com')).toBe('wss://campus.example.com/ws')
   })
 })
