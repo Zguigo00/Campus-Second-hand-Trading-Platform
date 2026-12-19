@@ -14,9 +14,16 @@ import {
   requestCancelOrderApi,
   type OrderDetail
 } from '@/api/orders'
+import { openChatSessionApi } from '@/api/chat'
 import { fetchBootstrapReference, type PickupPointItem } from '@/api/reference'
+import {
+  createOrderReviewApi,
+  listOrderReviewsApi,
+  type OrderReview
+} from '@/api/reviews'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, getAvailableOrderActions } from './orderActions'
+import { canSubmitOrderReview, creditDeltaLabel } from './reviewHelper'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +39,23 @@ const confirmPickupPointId = ref<number | null>(null)
 const confirmMeetupNote = ref('')
 
 const sellerVerifyCodeInput = ref('')
+const reviews = ref<OrderReview[]>([])
+const loadingReviews = ref(false)
+const submittingReview = ref(false)
+const reviewRating = ref(5)
+const reviewComment = ref('')
+
+const canReview = computed(() =>
+  order.value
+    ? canSubmitOrderReview(
+        order.value.status,
+        reviews.value,
+        auth.user?.id,
+        order.value.buyerId,
+        order.value.sellerId
+      )
+    : false
+)
 
 const actions = computed(() =>
   order.value
@@ -48,6 +72,7 @@ const activeStep = computed(() => {
 })
 
 let orderLoadSeq = 0
+let reviewLoadSeq = 0
 
 async function loadOrder() {
   const id = Number(route.params.id)
@@ -66,6 +91,11 @@ async function loadOrder() {
     if (reqSeq !== orderLoadSeq) return
     order.value = detail
     pickupPoints.value = refData.pickupPoints
+    if (detail.status === 'COMPLETED') {
+      void loadReviews(detail.id)
+    } else {
+      reviews.value = []
+    }
   } catch (err: unknown) {
     if (reqSeq !== orderLoadSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
@@ -153,6 +183,7 @@ async function handleBuyerComplete() {
     submitting.value = true
     order.value = await completeOrderApi(order.value.id)
     ElMessage.success('交易已完成！')
+    void loadReviews(order.value.id)
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
       showApiError(err, '确认收货失败')
@@ -174,6 +205,7 @@ async function handleSellerCompleteWithCode() {
     order.value = await completeOrderApi(order.value.id, code)
     sellerVerifyCodeInput.value = ''
     ElMessage.success('核销成功，交易已完成！')
+    void loadReviews(order.value.id)
   } catch (err: unknown) {
     showApiError(err, '核销失败')
   } finally {
@@ -232,6 +264,55 @@ async function handleRejectMutualCancel() {
   } finally {
     submitting.value = false
   }
+}
+
+async function loadReviews(orderId: number) {
+  const seq = ++reviewLoadSeq
+  loadingReviews.value = true
+  try {
+    const list = await listOrderReviewsApi(orderId)
+    if (seq !== reviewLoadSeq) return
+    reviews.value = list
+  } catch {
+    if (seq !== reviewLoadSeq) return
+    reviews.value = []
+  } finally {
+    if (seq === reviewLoadSeq) {
+      loadingReviews.value = false
+    }
+  }
+}
+
+async function handleSubmitReview() {
+  if (!order.value || submittingReview.value) return
+  submittingReview.value = true
+  try {
+    await createOrderReviewApi(order.value.id, {
+      rating: reviewRating.value,
+      comment: reviewComment.value
+    })
+    reviewComment.value = ''
+    ElMessage.success('评价提交成功，对方信用分已同步更新')
+    await Promise.all([loadReviews(order.value.id), loadOrder()])
+  } catch (err: unknown) {
+    await showApiError(err, '评价提交失败')
+  } finally {
+    submittingReview.value = false
+  }
+}
+
+async function handleOpenOrderChat() {
+  if (!order.value) return
+  if (actions.value?.isBuyer) {
+    try {
+      const session = await openChatSessionApi(order.value.itemId)
+      router.push({ name: 'chat', query: { sessionId: String(session.id) } })
+      return
+    } catch {
+      // Fall back to chat list
+    }
+  }
+  router.push({ name: 'chat' })
 }
 
 async function showApiError(err: unknown, fallback: string) {
@@ -391,7 +472,52 @@ onMounted(loadOrder)
         <template v-if="actions.canRequestMutualCancel">
           <el-button plain :loading="submitting" @click="handleRequestMutualCancel">申请协商取消</el-button>
         </template>
+
+        <el-button plain @click="handleOpenOrderChat">私聊沟通</el-button>
       </div>
+    </el-card>
+
+    <el-card v-if="order && order.status === 'COMPLETED'" shadow="never" class="mt-16" v-loading="loadingReviews">
+      <h3 class="review-title">交易双向互评</h3>
+
+      <div v-if="canReview" class="review-form">
+        <div class="rating-row">
+          <span>给出评分：</span>
+          <el-rate v-model="reviewRating" />
+          <el-tag size="small" :type="reviewRating >= 4 ? 'success' : reviewRating === 3 ? 'info' : 'danger'">
+            {{ creditDeltaLabel(reviewRating) }}
+          </el-tag>
+        </div>
+        <el-input
+          v-model="reviewComment"
+          type="textarea"
+          :rows="3"
+          maxlength="500"
+          show-word-limit
+          placeholder="选填：分享本次校内面交体验（是否准时、成色是否与描述一致等）"
+          class="mt-8"
+        />
+        <div class="mt-8">
+          <el-button type="primary" :loading="submittingReview" @click="handleSubmitReview">
+            提交评价
+          </el-button>
+        </div>
+      </div>
+
+      <el-divider v-if="canReview && reviews.length > 0" />
+
+      <div v-if="reviews.length > 0" class="review-list">
+        <div v-for="r in reviews" :key="r.id" class="review-item">
+          <div class="review-meta">
+            <strong>{{ r.reviewerNickname }}</strong>
+            <span class="muted">评价 {{ r.revieweeNickname }}</span>
+            <el-rate :model-value="r.rating" disabled size="small" />
+            <span class="review-time">{{ formatDateTime(r.createdAt) }}</span>
+          </div>
+          <p class="review-body">{{ r.comment || '该用户未填写文字评价' }}</p>
+        </div>
+      </div>
+      <el-empty v-else-if="!canReview" description="暂未收到评价" :image-size="60" />
     </el-card>
 
     <el-dialog v-model="confirmDialogVisible" title="确认接单并约定面交" width="440px">
@@ -483,5 +609,46 @@ onMounted(loadOrder)
   display: inline-flex;
   gap: 8px;
   align-items: center;
+}
+.review-title {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.rating-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.review-item {
+  border-bottom: 1px solid #f1f5f9;
+  padding-bottom: 10px;
+}
+.review-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.muted {
+  color: var(--campus-muted);
+  font-size: 12px;
+}
+.review-time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--campus-muted);
+}
+.review-body {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--campus-ink);
+  white-space: pre-wrap;
 }
 </style>

@@ -10,10 +10,18 @@ import {
   onShelfItemApi,
   type ItemDetail
 } from '@/api/items'
+import { openChatSessionApi } from '@/api/chat'
+import {
+  createItemCommentApi,
+  deleteItemCommentApi,
+  listItemCommentsApi,
+  type ItemComment
+} from '@/api/comments'
 import { createOrderApi, issueIdempotencyTokenApi } from '@/api/orders'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
 import { useAuthStore } from '@/stores/auth'
 import {
+  formatDateTime,
   shouldRefreshIdempotencyTokenAfterOrderError,
   shouldShowQuantityStepper
 } from './orderActions'
@@ -35,6 +43,16 @@ const orderQuantity = ref(1)
 const orderPickupPointId = ref<number | null>(null)
 const orderMeetupNote = ref('')
 
+const openingChat = ref(false)
+const loadingComments = ref(false)
+const submittingComment = ref(false)
+const comments = ref<ItemComment[]>([])
+const commentPage = ref(1)
+const commentSize = 10
+const commentTotal = ref(0)
+const commentDraft = ref('')
+const replyTarget = ref<ItemComment | null>(null)
+
 const isOwner = computed(() => Boolean(auth.user && item.value && auth.user.id === item.value.sellerId))
 const canBook = computed(() => Boolean(item.value && item.value.status === 'ON_SALE' && item.value.stock > 0))
 const showQuantityStepper = computed(() => shouldShowQuantityStepper(item.value?.stock ?? 0))
@@ -51,6 +69,7 @@ const pickupName = computed(
 
 let detailLoadSeq = 0
 let bookingDialogSeq = 0
+let commentLoadSeq = 0
 
 async function loadDetail() {
   const id = Number(route.params.id)
@@ -70,6 +89,7 @@ async function loadDetail() {
     item.value = detail
     reference.value = refData
     activeImage.value = detail.imageUrls[0] || ''
+    void loadComments(detail.id)
   } catch (err: unknown) {
     if (reqSeq !== detailLoadSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
@@ -190,10 +210,97 @@ async function handleSubmitOrder() {
   }
 }
 
+async function loadComments(itemId: number) {
+  const seq = ++commentLoadSeq
+  loadingComments.value = true
+  try {
+    const res = await listItemCommentsApi(itemId, commentPage.value, commentSize)
+    if (seq !== commentLoadSeq) return
+    comments.value = res.records
+    commentTotal.value = res.total
+  } catch {
+    if (seq !== commentLoadSeq) return
+    comments.value = []
+    commentTotal.value = 0
+  } finally {
+    if (seq === commentLoadSeq) {
+      loadingComments.value = false
+    }
+  }
+}
+
+async function handleContactSeller() {
+  if (!item.value || openingChat.value) return
+  if (!auth.isAuthenticated) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  openingChat.value = true
+  try {
+    const session = await openChatSessionApi(item.value.id)
+    router.push({ name: 'chat', query: { sessionId: String(session.id) } })
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    ElMessage.error(msg || '发起私聊失败')
+  } finally {
+    openingChat.value = false
+  }
+}
+
+async function handleSubmitComment() {
+  if (!item.value || submittingComment.value) return
+  if (!auth.isAuthenticated) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  const content = commentDraft.value.trim()
+  if (!content) {
+    ElMessage.warning('请输入留言内容')
+    return
+  }
+  submittingComment.value = true
+  try {
+    await createItemCommentApi(item.value.id, {
+      parentId: replyTarget.value?.id ?? null,
+      content
+    })
+    commentDraft.value = ''
+    replyTarget.value = null
+    ElMessage.success('留言发布成功')
+    commentPage.value = 1
+    await loadComments(item.value.id)
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    ElMessage.error(msg || '留言发送失败')
+  } finally {
+    submittingComment.value = false
+  }
+}
+
+async function handleDeleteComment(commentId: number) {
+  if (!item.value) return
+  try {
+    await deleteItemCommentApi(commentId)
+    ElMessage.success('留言已删除')
+    await loadComments(item.value.id)
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    ElMessage.error(msg || '删除留言失败')
+  }
+}
+
+function canDeleteComment(c: ItemComment): boolean {
+  if (!auth.user || !item.value) return false
+  return auth.user.id === c.userId || auth.user.id === item.value.sellerId || auth.isAdmin
+}
+
 watch(
   () => route.params.id,
   () => {
     orderDialogVisible.value = false
+    commentPage.value = 1
+    replyTarget.value = null
+    commentDraft.value = ''
     loadDetail()
   }
 )
@@ -275,6 +382,14 @@ onMounted(loadDetail)
               >
                 {{ canBook ? '立即预订锁单（校内面交）' : '暂不可预订' }}
               </el-button>
+              <el-button
+                size="large"
+                plain
+                :loading="openingChat"
+                @click="handleContactSeller"
+              >
+                联系卖家私聊
+              </el-button>
             </template>
           </div>
         </el-col>
@@ -283,6 +398,76 @@ onMounted(loadDetail)
       <el-divider />
       <h3>商品详情描述</h3>
       <p class="desc-text">{{ item.description }}</p>
+    </el-card>
+
+    <el-card v-if="item" shadow="never" class="mt-16">
+      <div class="comment-header">
+        <h3 class="comment-heading">公开问答留言（{{ commentTotal }}）</h3>
+        <span class="muted">支持一级提问与二级回复，所有同学可见</span>
+      </div>
+
+      <div class="comment-editor">
+        <div v-if="replyTarget" class="reply-banner">
+          <span>正在回复 <strong>{{ replyTarget.userNickname }}</strong>：{{ replyTarget.content.slice(0, 40) }}</span>
+          <el-button text size="small" @click="replyTarget = null">取消回复</el-button>
+        </div>
+        <div class="comment-input-row">
+          <el-input
+            v-model="commentDraft"
+            type="textarea"
+            :rows="2"
+            maxlength="500"
+            show-word-limit
+            :placeholder="auth.isAuthenticated ? '咨询商品成色、购买渠道或约定面交地点...' : '登录后即可公开留言咨询卖家'"
+          />
+          <el-button type="primary" :loading="submittingComment" @click="handleSubmitComment">
+            {{ replyTarget ? '发布回复' : '发布留言' }}
+          </el-button>
+        </div>
+      </div>
+
+      <div v-loading="loadingComments" class="comment-list">
+        <el-empty v-if="!loadingComments && comments.length === 0" description="暂无公开留言，来提第一个问题吧" :image-size="60" />
+
+        <div v-for="c in comments" :key="c.id" class="comment-item">
+          <div class="comment-meta">
+            <strong>{{ c.userNickname }}</strong>
+            <el-tag v-if="c.isSeller" size="small" type="success" effect="plain">卖家</el-tag>
+            <span class="comment-time">{{ formatDateTime(c.createdAt) }}</span>
+            <div class="comment-ops">
+              <el-button v-if="auth.isAuthenticated" text size="small" @click="replyTarget = c">回复</el-button>
+              <el-button v-if="canDeleteComment(c)" text type="danger" size="small" @click="handleDeleteComment(c.id)">删除</el-button>
+            </div>
+          </div>
+          <p class="comment-body">{{ c.content }}</p>
+
+          <div v-if="c.replies.length > 0" class="reply-list">
+            <div v-for="r in c.replies" :key="r.id" class="reply-item">
+              <div class="comment-meta">
+                <strong>{{ r.userNickname }}</strong>
+                <el-tag v-if="r.isSeller" size="small" type="success" effect="plain">卖家</el-tag>
+                <span v-if="r.replyToNickname" class="muted">回复 {{ r.replyToNickname }}</span>
+                <span class="comment-time">{{ formatDateTime(r.createdAt) }}</span>
+                <div class="comment-ops">
+                  <el-button v-if="auth.isAuthenticated" text size="small" @click="replyTarget = r">回复</el-button>
+                  <el-button v-if="canDeleteComment(r)" text type="danger" size="small" @click="handleDeleteComment(r.id)">删除</el-button>
+                </div>
+              </div>
+              <p class="comment-body">{{ r.content }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="commentTotal > commentSize" class="comment-pager">
+        <el-pagination
+          v-model:current-page="commentPage"
+          :page-size="commentSize"
+          :total="commentTotal"
+          layout="prev, pager, next"
+          @current-change="item && loadComments(item.id)"
+        />
+      </div>
     </el-card>
 
     <el-dialog
@@ -417,5 +602,77 @@ onMounted(loadDetail)
   white-space: pre-wrap;
   line-height: 1.7;
   color: var(--campus-ink);
+}
+.comment-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.comment-heading {
+  margin: 0;
+  font-size: 16px;
+}
+.comment-editor {
+  margin-bottom: 16px;
+}
+.reply-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #f1f5f9;
+  padding: 6px 12px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.comment-input-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.comment-item {
+  border-bottom: 1px solid #f1f5f9;
+  padding-bottom: 12px;
+}
+.comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.comment-time {
+  color: var(--campus-muted);
+  font-size: 12px;
+}
+.comment-ops {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.comment-body {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.reply-list {
+  margin-top: 10px;
+  margin-left: 20px;
+  padding-left: 12px;
+  border-left: 2px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.comment-pager {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
 }
 </style>

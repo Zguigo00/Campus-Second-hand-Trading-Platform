@@ -1,12 +1,51 @@
 <script setup lang="ts">
+import { onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { useRealtimeStore } from '@/stores/realtime'
 
 const router = useRouter()
 const auth = useAuthStore()
+const realtime = useRealtimeStore()
+
+const unsubscribeNotif = realtime.onNotification((item) => {
+  ElNotification({
+    title: item.title,
+    message: item.content,
+    type: 'info',
+    duration: 5000,
+    onClick: () => {
+      if (item.refType === 'ORDER' && item.refId) {
+        router.push({ name: 'order-detail', params: { id: item.refId } })
+      } else if (item.refType === 'ITEM' && item.refId) {
+        router.push({ name: 'item-detail', params: { id: item.refId } })
+      } else {
+        router.push({ name: 'notifications' })
+      }
+    }
+  })
+})
+
+watch(
+  () => auth.isAuthenticated,
+  (loggedIn) => {
+    if (loggedIn) {
+      realtime.connect()
+    } else {
+      realtime.disconnect()
+    }
+  },
+  { immediate: true }
+)
+
+onUnmounted(() => {
+  unsubscribeNotif()
+  realtime.disconnect()
+})
 
 async function handleLogout() {
+  realtime.disconnect()
   await auth.logout()
   ElMessage.success('已安全退出登录')
   router.push({ name: 'home' })
@@ -30,6 +69,20 @@ async function handleLogout() {
             </el-button>
             <router-link to="/me/items" class="nav-link">我的闲置</router-link>
             <router-link to="/orders" class="nav-link">我的订单</router-link>
+            <router-link to="/chat" class="nav-link">
+              <el-badge :value="realtime.unreadChatCount" :hidden="realtime.unreadChatCount <= 0" :max="99">
+                私聊
+              </el-badge>
+            </router-link>
+            <router-link to="/notifications" class="nav-link">
+              <el-badge
+                :value="realtime.unreadNotificationCount"
+                :hidden="realtime.unreadNotificationCount <= 0"
+                :max="99"
+              >
+                通知
+              </el-badge>
+            </router-link>
             <router-link to="/me" class="nav-link">
               {{ auth.user?.nickname || '个人中心' }}
             </router-link>

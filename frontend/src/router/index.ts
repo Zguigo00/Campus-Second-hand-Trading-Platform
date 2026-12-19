@@ -10,6 +10,8 @@ import PublishItemView from '@/views/PublishItemView.vue'
 import MyItemsView from '@/views/MyItemsView.vue'
 import MyOrdersView from '@/views/MyOrdersView.vue'
 import OrderDetailView from '@/views/OrderDetailView.vue'
+import ChatView from '@/views/ChatView.vue'
+import NotificationsView from '@/views/NotificationsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -25,6 +27,8 @@ const router = createRouter({
         { path: 'me/items', name: 'my-items', component: MyItemsView, meta: { requiresAuth: true } },
         { path: 'orders', name: 'orders', component: MyOrdersView, meta: { requiresAuth: true } },
         { path: 'orders/:id', name: 'order-detail', component: OrderDetailView, meta: { requiresAuth: true } },
+        { path: 'chat', name: 'chat', component: ChatView, meta: { requiresAuth: true } },
+        { path: 'notifications', name: 'notifications', component: NotificationsView, meta: { requiresAuth: true } },
         { path: 'login', name: 'login', component: LoginView },
         { path: 'register', name: 'register', component: RegisterView },
         {
