@@ -1,0 +1,32 @@
+# Workspace & local tooling
+.superpowers/
+.env
+.env.local
+.env.*.local
+logs/
+*.log
+
+# Java & Maven
+target/
+**/target/
+*.jar
+*.war
+*.class
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+# Node & Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.wrangler/
+frontend/coverage/
+.DS_Store
+Thumbs.db
