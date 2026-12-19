@@ -78,12 +78,19 @@ function resetFilters() {
   loadItems()
 }
 
-function collegeName(id: number) {
-  return reference.value.colleges.find((c) => c.id === id)?.name || '本院'
+function collegeName(id: number | null) {
+  if (!id) return ''
+  return reference.value.colleges.find((c) => c.id === id)?.name || ''
 }
 
-function pickupName(id: number) {
-  return reference.value.pickupPoints.find((p) => p.id === id)?.name || '校内自提'
+function pickupName(id: number | null) {
+  if (!id) return ''
+  return reference.value.pickupPoints.find((p) => p.id === id)?.name || ''
+}
+
+function itemMetaText(item: ItemSummary) {
+  const parts = [collegeName(item.collegeId), pickupName(item.pickupPointId)].filter(Boolean)
+  return parts.length ? parts.join(' · ') : '私聊约定面交'
 }
 
 onMounted(async () => {
@@ -201,7 +208,7 @@ onMounted(async () => {
           </div>
           <div class="meta-row">
             <span class="cond-pill">{{ CONDITION_LABELS[item.itemCondition] }}</span>
-            <span class="meta-text">{{ pickupName(item.pickupPointId) }}</span>
+            <span class="meta-text">{{ pickupName(item.pickupPointId) || '私聊约定面交' }}</span>
           </div>
         </div>
       </article>
@@ -233,7 +240,7 @@ onMounted(async () => {
           </div>
           <div class="meta-row">
             <span class="cond-pill">{{ CONDITION_LABELS[item.itemCondition] }}</span>
-            <span class="meta-text">{{ collegeName(item.collegeId) }} · {{ pickupName(item.pickupPointId) }}</span>
+            <span class="meta-text">{{ itemMetaText(item) }}</span>
           </div>
         </div>
       </article>

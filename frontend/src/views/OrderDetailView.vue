@@ -122,7 +122,7 @@ async function handleSellerConfirm() {
   submitting.value = true
   try {
     order.value = await confirmOrderApi(order.value.id, {
-      pickupPointId: confirmPickupPointId.value,
+      pickupPointId: typeof confirmPickupPointId.value === 'number' ? confirmPickupPointId.value : null,
       meetupTimeNote: confirmMeetupNote.value.trim() || null
     })
     confirmDialogVisible.value = false
@@ -533,8 +533,8 @@ onMounted(loadOrder)
 
     <el-dialog v-model="confirmDialogVisible" title="确认接单并约定面交" width="440px">
       <el-form label-position="top">
-        <el-form-item label="确认校内自提点">
-          <el-select v-model="confirmPickupPointId" style="width: 100%">
+        <el-form-item label="确认校内自提点（选填）">
+          <el-select v-model="confirmPickupPointId" clearable placeholder="不选则私聊约定面交地点" style="width: 100%">
             <el-option v-for="p in pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>

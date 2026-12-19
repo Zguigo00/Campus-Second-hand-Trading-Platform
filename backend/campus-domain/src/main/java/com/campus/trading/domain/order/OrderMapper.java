@@ -13,8 +13,8 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
     @Update("""
             UPDATE orders
             SET status = 'MEETUP_PENDING',
-                pickup_point_id = #{pickupPointId},
-                meetup_time_note = #{meetupTimeNote},
+                pickup_point_id = #{pickupPointId,jdbcType=BIGINT},
+                meetup_time_note = #{meetupTimeNote,jdbcType=VARCHAR},
                 meetup_expire_at = #{meetupExpireAt},
                 version = version + 1
             WHERE id = #{orderId}

@@ -208,6 +208,27 @@ class OrderServiceTest {
     }
 
     @Test
+    void placeOrderAllowsNullPickupPointWhenItemHasNoPresetPickupPoint() {
+        ItemEntity item = onSaleItem(101L, 10L, 1, 0);
+        item.setPickupPointId(null);
+        when(distributedLock.tryLock(eq("lock:item:101"), any(Duration.class))).thenReturn(Optional.of("tok-nopick"));
+        when(itemMapper.selectById(101L)).thenReturn(item);
+        when(itemMapper.deductStockForOrder(101L, 1, 0)).thenReturn(1);
+        doAnswer(inv -> {
+            OrderEntity e = inv.getArgument(0);
+            e.setId(503L);
+            return 1;
+        }).when(orderMapper).insert(any(OrderEntity.class));
+
+        OrderDetailData result = orderService.placeOrder(20L, new PlaceOrderCommand(101L, 1, null, "私聊约宿舍楼"));
+
+        assertThat(result.id()).isEqualTo(503L);
+        assertThat(result.pickupPointId()).isNull();
+        assertThat(result.pickupPointName()).isEqualTo("私聊约定地点");
+        verify(pickupPointMapper, never()).selectById(any());
+    }
+
+    @Test
     void confirmOrderTransitionsToMeetupPendingAndSchedulesMeetupTimeout() {
         OrderEntity pending = pendingOrder(600L, 100L, 20L, 10L, 1);
         OrderEntity confirmed = meetupOrder(600L, 100L, 20L, 10L, 1);

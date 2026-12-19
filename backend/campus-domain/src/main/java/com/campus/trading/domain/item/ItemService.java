@@ -48,9 +48,14 @@ public class ItemService {
 
     @Transactional(rollbackFor = Exception.class)
     public ItemDetailData createItem(Long sellerId, CreateItemCommand cmd) {
-        validateCommonFields(cmd.title(), cmd.description(), cmd.price(), cmd.originalPrice(), cmd.stock(), cmd.imageKeys());
+        String normalizedDesc = cmd.description() != null ? cmd.description().trim() : "";
+        ItemCondition resolvedCondition = cmd.itemCondition() != null ? cmd.itemCondition() : ItemCondition.LIKE_NEW;
+        int resolvedStock = cmd.stock() != null ? cmd.stock() : 1;
+        List<String> keys = cmd.imageKeys() != null
+                ? cmd.imageKeys().stream().map(k -> k == null ? "" : k.trim()).toList()
+                : List.of();
 
-        List<String> keys = cmd.imageKeys().stream().map(String::trim).toList();
+        validateCommonFields(cmd.title(), normalizedDesc, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, keys);
         mediaUploadService.validateAndBindKeys(sellerId, StorageBucketType.PUBLIC_ITEMS, keys);
 
         LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
@@ -60,15 +65,15 @@ public class ItemService {
         item.setCollegeId(cmd.collegeId());
         item.setPickupPointId(cmd.pickupPointId());
         item.setTitle(cmd.title().trim());
-        item.setDescription(cmd.description().trim());
+        item.setDescription(normalizedDesc);
         item.setPrice(cmd.price());
         item.setOriginalPrice(cmd.originalPrice());
-        item.setItemCondition(cmd.itemCondition());
+        item.setItemCondition(resolvedCondition);
         item.setStatus(ItemStatus.ON_SALE);
-        item.setStock(cmd.stock());
+        item.setStock(resolvedStock);
         item.setLockedStock(0);
         item.setViewCount(0L);
-        item.setCoverImageKey(keys.get(0));
+        item.setCoverImageKey(keys.isEmpty() ? null : keys.get(0));
         item.setVersion(0);
         item.setCreatedAt(now);
         item.setUpdatedAt(now);
@@ -86,10 +91,11 @@ public class ItemService {
         if (item.getStatus() == ItemStatus.SOLD || item.getStatus() == ItemStatus.REMOVED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Item in terminal state cannot be modified");
         }
-        if (cmd.stock() == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Stock is required");
-        }
-
+        String normalizedDesc = cmd.description() != null ? cmd.description().trim() : "";
+        String existingDesc = item.getDescription() != null ? item.getDescription() : "";
+        ItemCondition resolvedCondition = cmd.itemCondition() != null
+                ? cmd.itemCondition()
+                : (item.getItemCondition() != null ? item.getItemCondition() : ItemCondition.LIKE_NEW);
         List<String> newKeys = cmd.imageKeys() != null
                 ? cmd.imageKeys().stream().map(k -> k == null ? "" : k.trim()).toList()
                 : List.of();
@@ -104,11 +110,14 @@ public class ItemService {
         LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
 
         if (hasActiveLockedOrders) {
+            if (cmd.stock() == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "Stock is required");
+            }
             boolean coreChanged = !Objects.equals(item.getTitle(), cmd.title() != null ? cmd.title().trim() : null)
-                    || !Objects.equals(item.getDescription(), cmd.description() != null ? cmd.description().trim() : null)
+                    || !Objects.equals(existingDesc, normalizedDesc)
                     || cmd.price() == null || item.getPrice().compareTo(cmd.price()) != 0
                     || !sameNullableDecimal(item.getOriginalPrice(), cmd.originalPrice())
-                    || item.getItemCondition() != cmd.itemCondition()
+                    || item.getItemCondition() != resolvedCondition
                     || !Objects.equals(item.getCategoryId(), cmd.categoryId())
                     || !Objects.equals(item.getCollegeId(), cmd.collegeId())
                     || !Objects.equals(item.getPickupPointId(), cmd.pickupPointId())
@@ -140,41 +149,46 @@ public class ItemService {
             return toDetailData(item, existingKeys);
         }
 
-        validateCommonFields(cmd.title(), cmd.description(), cmd.price(), cmd.originalPrice(), cmd.stock(), cmd.imageKeys());
+        int resolvedStock = cmd.stock() != null ? cmd.stock() : 1;
+        validateCommonFields(cmd.title(), normalizedDesc, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, newKeys);
         mediaUploadService.validateAndBindKeys(sellerId, StorageBucketType.PUBLIC_ITEMS, newKeys);
 
-        ItemEntity patch = new ItemEntity();
-        patch.setId(itemId);
-        patch.setVersion(item.getVersion());
-        patch.setCategoryId(cmd.categoryId());
-        patch.setCollegeId(cmd.collegeId());
-        patch.setPickupPointId(cmd.pickupPointId());
-        patch.setTitle(cmd.title().trim());
-        patch.setDescription(cmd.description().trim());
-        patch.setPrice(cmd.price());
-        patch.setOriginalPrice(cmd.originalPrice());
-        patch.setItemCondition(cmd.itemCondition());
-        patch.setStock(cmd.stock());
-        patch.setCoverImageKey(newKeys.get(0));
-        patch.setUpdatedAt(now);
-
-        requireOptimisticUpdate(patch);
+        String nextTitle = cmd.title().trim();
+        String nextCoverImageKey = newKeys.isEmpty() ? null : newKeys.get(0);
+        int affected = itemMapper.updateEditableFields(
+                itemId,
+                cmd.categoryId(),
+                cmd.collegeId(),
+                cmd.pickupPointId(),
+                nextTitle,
+                normalizedDesc,
+                cmd.price(),
+                cmd.originalPrice(),
+                resolvedCondition,
+                resolvedStock,
+                nextCoverImageKey,
+                now,
+                item.getVersion()
+        );
+        if (affected != 1) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Item was modified concurrently, please retry");
+        }
 
         if (!existingKeys.equals(newKeys)) {
             itemImageMapper.delete(new LambdaQueryWrapper<ItemImageEntity>().eq(ItemImageEntity::getItemId, itemId));
             saveImages(itemId, newKeys, now);
         }
 
-        item.setCategoryId(patch.getCategoryId());
-        item.setCollegeId(patch.getCollegeId());
-        item.setPickupPointId(patch.getPickupPointId());
-        item.setTitle(patch.getTitle());
-        item.setDescription(patch.getDescription());
-        item.setPrice(patch.getPrice());
-        item.setOriginalPrice(patch.getOriginalPrice());
-        item.setItemCondition(patch.getItemCondition());
-        item.setStock(patch.getStock());
-        item.setCoverImageKey(patch.getCoverImageKey());
+        item.setCategoryId(cmd.categoryId());
+        item.setCollegeId(cmd.collegeId());
+        item.setPickupPointId(cmd.pickupPointId());
+        item.setTitle(nextTitle);
+        item.setDescription(normalizedDesc);
+        item.setPrice(cmd.price());
+        item.setOriginalPrice(cmd.originalPrice());
+        item.setItemCondition(resolvedCondition);
+        item.setStock(resolvedStock);
+        item.setCoverImageKey(nextCoverImageKey);
         item.setUpdatedAt(now);
 
         cacheEvictor.evictItemAfterCommit(itemId);
@@ -265,15 +279,20 @@ public class ItemService {
     private void validateCommonFields(
             String title,
             String description,
+            Long categoryId,
             BigDecimal price,
             BigDecimal originalPrice,
             Integer stock,
             List<String> imageKeys
     ) {
-        if (title == null || title.isBlank() || description == null || description.isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Title and description are required");
+        if (title == null || title.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Title is required");
         }
-        if (sensitiveWordFilter.containsSensitiveWord(title) || sensitiveWordFilter.containsSensitiveWord(description)) {
+        if (categoryId == null || categoryId <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Category is required");
+        }
+        if (sensitiveWordFilter.containsSensitiveWord(title)
+                || (description != null && !description.isEmpty() && sensitiveWordFilter.containsSensitiveWord(description))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Item title or description contains prohibited content");
         }
         if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
@@ -285,8 +304,8 @@ public class ItemService {
         if (stock == null || stock < 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Stock must be at least 1");
         }
-        if (imageKeys == null || imageKeys.isEmpty() || imageKeys.size() > MAX_IMAGES) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Item must include between 1 and 9 images");
+        if (imageKeys != null && imageKeys.size() > MAX_IMAGES) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Item can include at most 9 images");
         }
     }
 

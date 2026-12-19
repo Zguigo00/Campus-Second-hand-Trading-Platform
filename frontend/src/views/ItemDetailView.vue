@@ -62,14 +62,18 @@ const canComment = computed(() =>
 )
 const showQuantityStepper = computed(() => shouldShowQuantityStepper(item.value?.stock ?? 0))
 
-const collegeName = computed(
-  () => reference.value.colleges.find((c) => c.id === item.value?.collegeId)?.name || '学院'
+const collegeName = computed(() =>
+  item.value?.collegeId
+    ? reference.value.colleges.find((c) => c.id === item.value?.collegeId)?.name || ''
+    : ''
 )
 const categoryName = computed(
   () => reference.value.categories.find((c) => c.id === item.value?.categoryId)?.name || '分类'
 )
-const pickupName = computed(
-  () => reference.value.pickupPoints.find((p) => p.id === item.value?.pickupPointId)?.name || '校内自提点'
+const pickupName = computed(() =>
+  item.value?.pickupPointId
+    ? reference.value.pickupPoints.find((p) => p.id === item.value?.pickupPointId)?.name || '校内自提点'
+    : '私聊约定地点'
 )
 
 let detailLoadSeq = 0
@@ -168,7 +172,7 @@ async function handleSubmitOrder() {
       {
         itemId: item.value.id,
         quantity: safeQuantity,
-        pickupPointId: orderPickupPointId.value,
+        pickupPointId: typeof orderPickupPointId.value === 'number' ? orderPickupPointId.value : null,
         meetupTimeNote: orderMeetupNote.value.trim() || null
       },
       idempotencyKey.value
@@ -338,6 +342,7 @@ onMounted(loadDetail)
         <el-col :xs="24" :md="11">
           <div class="main-img">
             <img v-if="activeImage" :src="activeImage" :alt="item.title" />
+            <div v-else class="no-img-placeholder">暂无商品图片</div>
           </div>
           <div v-if="item.imageUrls.length > 1" class="thumbs">
             <img
@@ -368,8 +373,10 @@ onMounted(loadDetail)
           </div>
 
           <el-descriptions :column="1" border class="mt-16">
-            <el-descriptions-item label="分类 / 学院">{{ categoryName }} · {{ collegeName }}</el-descriptions-item>
-            <el-descriptions-item label="校内自提点">{{ pickupName }}</el-descriptions-item>
+            <el-descriptions-item :label="collegeName ? '分类 / 学院' : '分类'">
+              {{ collegeName ? `${categoryName} · ${collegeName}` : categoryName }}
+            </el-descriptions-item>
+            <el-descriptions-item label="面交地点">{{ pickupName }}</el-descriptions-item>
             <el-descriptions-item label="剩余库存">
               {{ item.stock }} 件
               <span v-if="item.lockedStock > 0" class="muted">（另有 {{ item.lockedStock }} 件已锁单面交中）</span>
@@ -422,7 +429,9 @@ onMounted(loadDetail)
 
       <el-divider />
       <h3>商品详情描述</h3>
-      <p class="desc-text">{{ item.description }}</p>
+      <p class="desc-text" :class="{ 'desc-empty': !item.description }">
+        {{ item.description || '卖家未填写详细描述，可私聊或留言咨询' }}
+      </p>
     </el-card>
 
     <el-card v-if="item" shadow="never" class="mt-16">
@@ -518,8 +527,8 @@ onMounted(loadDetail)
           <el-form-item v-if="showQuantityStepper" label="预订数量">
             <el-input-number v-model="orderQuantity" :min="1" :max="Math.min(item.stock, 99)" />
           </el-form-item>
-          <el-form-item label="约定校内自提点">
-            <el-select v-model="orderPickupPointId" style="width: 100%">
+          <el-form-item label="约定校内自提点（选填）">
+            <el-select v-model="orderPickupPointId" clearable placeholder="不选则私聊约定面交地点" style="width: 100%">
               <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </el-form-item>
@@ -569,6 +578,15 @@ onMounted(loadDetail)
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+.no-img-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--campus-muted);
+  font-size: 14px;
 }
 .thumbs {
   margin-top: 10px;
@@ -645,6 +663,9 @@ onMounted(loadDetail)
   white-space: pre-wrap;
   line-height: 1.7;
   color: var(--campus-ink);
+}
+.desc-empty {
+  color: var(--campus-muted);
 }
 .comment-header {
   display: flex;

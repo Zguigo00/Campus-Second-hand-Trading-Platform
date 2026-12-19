@@ -38,7 +38,7 @@ export interface OrderSummary {
   unitPrice: number
   totalPrice: number
   status: OrderStatus
-  pickupPointId: number
+  pickupPointId: number | null
   pickupPointName: string
   confirmExpireAt: string
   meetupExpireAt: string | null

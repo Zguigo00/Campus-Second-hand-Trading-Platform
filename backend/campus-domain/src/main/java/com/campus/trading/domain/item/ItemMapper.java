@@ -5,6 +5,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface ItemMapper extends BaseMapper<ItemEntity> {
@@ -76,4 +78,37 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
               AND status NOT IN ('REMOVED', 'SOLD')
             """)
     int forceRemoveItem(@Param("itemId") Long itemId);
+
+    @Update("""
+            UPDATE items
+            SET category_id = #{categoryId},
+                college_id = #{collegeId,jdbcType=BIGINT},
+                pickup_point_id = #{pickupPointId,jdbcType=BIGINT},
+                title = #{title},
+                description = #{description},
+                price = #{price},
+                original_price = #{originalPrice,jdbcType=DECIMAL},
+                item_condition = #{itemCondition},
+                stock = #{stock},
+                cover_image_key = #{coverImageKey,jdbcType=VARCHAR},
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE id = #{itemId}
+              AND version = #{expectedVersion}
+            """)
+    int updateEditableFields(
+            @Param("itemId") Long itemId,
+            @Param("categoryId") Long categoryId,
+            @Param("collegeId") Long collegeId,
+            @Param("pickupPointId") Long pickupPointId,
+            @Param("title") String title,
+            @Param("description") String description,
+            @Param("price") BigDecimal price,
+            @Param("originalPrice") BigDecimal originalPrice,
+            @Param("itemCondition") ItemCondition itemCondition,
+            @Param("stock") Integer stock,
+            @Param("coverImageKey") String coverImageKey,
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("expectedVersion") Integer expectedVersion
+    );
 }

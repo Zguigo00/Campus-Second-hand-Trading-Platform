@@ -74,7 +74,7 @@ async function handleFileChange(event: Event) {
         url: uploaded.publicUrl || URL.createObjectURL(file)
       })
     }
-    ElMessage.success('图片直传成功')
+    ElMessage.success('图片上传成功')
   } catch (err: unknown) {
     ElMessage.error((err as Error)?.message || '图片上传失败')
   } finally {
@@ -87,16 +87,17 @@ function removeImage(index: number) {
 }
 
 async function handleSubmit() {
-  if (!form.title.trim() || !form.description.trim()) {
-    ElMessage.warning('请填写标题和详细描述')
+  const title = form.title.trim()
+  if (title.length < 2) {
+    ElMessage.warning('请填写至少 2 个字的商品标题')
     return
   }
-  if (!form.categoryId || !form.collegeId || !form.pickupPointId) {
-    ElMessage.warning('请选择分类、学院和校内自提点')
+  if (!form.price || form.price < 0.01) {
+    ElMessage.warning('请填写有效的商品标价')
     return
   }
-  if (!images.value.length) {
-    ElMessage.warning('请至少上传 1 张商品实拍图')
+  if (!form.categoryId) {
+    ElMessage.warning('请选择商品分类')
     return
   }
   if (!isEditMode.value && turnstileEnabled && !form.turnstileToken) {
@@ -106,32 +107,36 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
+    const resolvedCollegeId = typeof form.collegeId === 'number' ? form.collegeId : null
+    const resolvedPickupPointId = typeof form.pickupPointId === 'number' ? form.pickupPointId : null
+    const resolvedStock = typeof form.stock === 'number' ? form.stock : 1
+
     if (isEditMode.value && editId.value) {
       const updated = await updateItemApi(editId.value, {
-        title: form.title.trim(),
+        title,
         description: form.description.trim(),
         price: form.price,
         originalPrice: form.originalPrice ?? null,
         itemCondition: form.itemCondition,
         categoryId: form.categoryId,
-        collegeId: form.collegeId,
-        pickupPointId: form.pickupPointId,
-        stock: form.stock,
+        collegeId: resolvedCollegeId,
+        pickupPointId: resolvedPickupPointId,
+        stock: resolvedStock,
         imageKeys: images.value.map((i) => i.key)
       })
       ElMessage.success('商品已更新')
       router.push({ name: 'item-detail', params: { id: updated.id } })
     } else {
       const created = await createItemApi({
-        title: form.title.trim(),
+        title,
         description: form.description.trim(),
         price: form.price,
         originalPrice: form.originalPrice ?? null,
         itemCondition: form.itemCondition,
         categoryId: form.categoryId,
-        collegeId: form.collegeId,
-        pickupPointId: form.pickupPointId,
-        stock: form.stock,
+        collegeId: resolvedCollegeId,
+        pickupPointId: resolvedPickupPointId,
+        stock: resolvedStock,
         imageKeys: images.value.map((i) => i.key),
         turnstileToken: form.turnstileToken || undefined
       })
@@ -160,13 +165,13 @@ onMounted(async () => {
         return
       }
       form.title = detail.title
-      form.description = detail.description
+      form.description = detail.description || ''
       form.price = detail.price
       form.originalPrice = detail.originalPrice ?? undefined
       form.itemCondition = detail.itemCondition
       form.categoryId = detail.categoryId
-      form.collegeId = detail.collegeId
-      form.pickupPointId = detail.pickupPointId
+      form.collegeId = detail.collegeId ?? undefined
+      form.pickupPointId = detail.pickupPointId ?? undefined
       form.stock = detail.stock
       initialStock.value = detail.stock
       lockedStock.value = detail.lockedStock
@@ -214,20 +219,13 @@ onMounted(async () => {
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="8">
-          <el-form-item label="可售数量（孤品填 1）" required>
+          <el-form-item label="可售数量（默认 1）">
             <el-input-number v-model="form.stock" :min="stockMin" :max="99" style="width: 100%" />
           </el-form-item>
         </el-col>
       </el-row>
 
       <el-row :gutter="16">
-        <el-col :xs="24" :sm="6">
-          <el-form-item label="商品成色" required>
-            <el-select v-model="form.itemCondition" :disabled="isPartiallyLocked" style="width: 100%">
-              <el-option v-for="[k, label] in conditionOptions" :key="k" :label="label" :value="k" />
-            </el-select>
-          </el-form-item>
-        </el-col>
         <el-col :xs="24" :sm="6">
           <el-form-item label="分类" required>
             <el-select v-model="form.categoryId" placeholder="选择分类" :disabled="isPartiallyLocked" style="width: 100%">
@@ -236,34 +234,41 @@ onMounted(async () => {
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="6">
-          <el-form-item label="所属学院" required>
-            <el-select v-model="form.collegeId" placeholder="选择学院" :disabled="isPartiallyLocked" style="width: 100%">
+          <el-form-item label="商品成色">
+            <el-select v-model="form.itemCondition" :disabled="isPartiallyLocked" style="width: 100%">
+              <el-option v-for="[k, label] in conditionOptions" :key="k" :label="label" :value="k" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="6">
+          <el-form-item label="所属学院（可选）">
+            <el-select v-model="form.collegeId" clearable placeholder="选填" :disabled="isPartiallyLocked" style="width: 100%">
               <el-option v-for="c in reference.colleges" :key="c.id" :label="c.name" :value="c.id" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="6">
-          <el-form-item label="校内自提点" required>
-            <el-select v-model="form.pickupPointId" placeholder="选择自提点" :disabled="isPartiallyLocked" style="width: 100%">
+          <el-form-item label="校内自提点（可选）">
+            <el-select v-model="form.pickupPointId" clearable placeholder="不选则私聊约定" :disabled="isPartiallyLocked" style="width: 100%">
               <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </el-form-item>
         </el-col>
       </el-row>
 
-      <el-form-item label="详细描述" required>
+      <el-form-item label="详细描述（可选）">
         <el-input
           v-model="form.description"
           type="textarea"
           :rows="4"
           maxlength="2000"
           show-word-limit
-          placeholder="介绍购买时间、使用情况、附赠配件及方便面交的时间段..."
+          placeholder="选填：介绍购买时间、使用情况、附赠配件及方便面交的时间段..."
           :disabled="isPartiallyLocked"
         />
       </el-form-item>
 
-      <el-form-item label="商品图片（1–9 张，直传 Cloudflare R2，单张 <= 5MB，JPG/PNG/WebP）" required>
+      <el-form-item label="商品图片（可选，最多 9 张，支持 JPG / PNG / WebP，单张 ≤ 5MB）">
         <div class="upload-grid">
           <div v-for="(img, idx) in images" :key="img.key" class="img-tile">
             <img :src="img.url" alt="商品图" />
@@ -281,7 +286,7 @@ onMounted(async () => {
           </div>
           <label v-if="!isPartiallyLocked && images.length < 9" class="upload-trigger">
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden @change="handleFileChange" />
-            <span>{{ uploading ? '直传中...' : '+ 上传图片' }}</span>
+            <span>{{ uploading ? '上传中...' : '+ 上传图片' }}</span>
           </label>
         </div>
       </el-form-item>
@@ -331,7 +336,7 @@ onMounted(async () => {
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(37, 99, 235, 0.85);
+  background: rgba(24, 24, 27, 0.78);
   color: #fff;
   font-size: 11px;
   text-align: center;

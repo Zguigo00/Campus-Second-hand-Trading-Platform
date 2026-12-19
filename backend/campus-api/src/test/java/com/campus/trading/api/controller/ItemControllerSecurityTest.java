@@ -51,6 +51,9 @@ class ItemControllerSecurityTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private JwtTokenProvider jwtTokenProvider;
+
     @MockitoBean
     private AuthService authService;
 
@@ -100,6 +103,26 @@ class ItemControllerSecurityTest {
                         .content("{}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(ErrorCode.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    void createAcceptsMinimalPayloadWithOptionalFieldsOmitted() throws Exception {
+        when(authService.isAccessTokenValid(eq(10L), any())).thenReturn(true);
+        String token = jwtTokenProvider.generateAccessToken(10L, "STUDENT");
+        when(itemService.createItem(eq(10L), any())).thenReturn(
+                new ItemDetailData(11L, 10L, "同学A", 100, 2L, null, null, "二手台灯", "",
+                        new BigDecimal("15.00"), null, ItemCondition.LIKE_NEW, ItemStatus.ON_SALE,
+                        1, 0, 0L, List.of(), List.of(),
+                        LocalDateTime.now(), LocalDateTime.now())
+        );
+
+        mockMvc.perform(post("/api/items")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"二手台灯\",\"price\":15.00,\"categoryId\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(11))
+                .andExpect(jsonPath("$.data.title").value("二手台灯"));
     }
 
     @TestConfiguration

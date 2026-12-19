@@ -69,6 +69,12 @@ class FlywaySchemaValidationTest {
         assertThat(sql).contains("insert into pickup_points");
         assertThat(sql).doesNotContain("insert into users");
         assertThat(sql).doesNotContain("password_hash");
+
+        ClassPathResource v3 = new ClassPathResource("db/migration/V3__nullable_item_order_optional_fields.sql");
+        assertThat(v3.exists()).as("V3__nullable_item_order_optional_fields.sql must exist").isTrue();
+        String v3Sql = v3.getContentAsString(StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+        assertThat(v3Sql).contains("alter table items").contains("college_id bigint null").contains("pickup_point_id bigint null");
+        assertThat(v3Sql).contains("alter table orders");
     }
 
     @Test
@@ -86,7 +92,7 @@ class FlywaySchemaValidationTest {
                     .load();
 
             var result = flyway.migrate();
-            assertThat(result.migrationsExecuted).isEqualTo(2);
+            assertThat(result.migrationsExecuted).isEqualTo(3);
         }
     }
 

@@ -20,7 +20,9 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -57,6 +59,9 @@ class ItemServiceWriteTest {
         sensitiveWordFilter = new DfaSensitiveWordFilter(List.of("刷单", "代考"));
         lenient().when(storageService.buildPublicUrl(any())).thenAnswer(inv -> "https://img.example.com/" + inv.getArgument(0));
         lenient().when(itemMapper.updateById(any(ItemEntity.class))).thenReturn(1);
+        lenient().when(itemMapper.updateEditableFields(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+        )).thenReturn(1);
         itemService = new ItemService(
                 itemMapper,
                 itemImageMapper,
@@ -126,6 +131,46 @@ class ItemServiceWriteTest {
                 "https://img.example.com/items/10/202612/cover.jpg",
                 "https://img.example.com/items/10/202612/inner.jpg"
         );
+    }
+
+    @Test
+    void createItemAllowsMinimalFieldsWithDefaultsAndNoImages() {
+        doAnswer(inv -> {
+            ItemEntity e = inv.getArgument(0);
+            e.setId(502L);
+            return 1;
+        }).when(itemMapper).insert(any(ItemEntity.class));
+
+        ItemService.CreateItemCommand cmd = new ItemService.CreateItemCommand(
+                "小米台灯",
+                null,
+                new BigDecimal("35.00"),
+                null,
+                null,
+                2L,
+                null,
+                null,
+                null,
+                null,
+                "turnstile-tok"
+        );
+
+        ItemDetailData created = itemService.createItem(10L, cmd);
+
+        ArgumentCaptor<ItemEntity> captor = ArgumentCaptor.forClass(ItemEntity.class);
+        verify(itemMapper).insert(captor.capture());
+        assertThat(captor.getValue().getDescription()).isEmpty();
+        assertThat(captor.getValue().getItemCondition()).isEqualTo(ItemCondition.LIKE_NEW);
+        assertThat(captor.getValue().getStock()).isEqualTo(1);
+        assertThat(captor.getValue().getCollegeId()).isNull();
+        assertThat(captor.getValue().getPickupPointId()).isNull();
+        assertThat(captor.getValue().getCoverImageKey()).isNull();
+        verify(itemImageMapper, never()).insert(any(ItemImageEntity.class));
+        assertThat(created.id()).isEqualTo(502L);
+        assertThat(created.imageKeys()).isEmpty();
+        assertThat(created.imageUrls()).isEmpty();
+        assertThat(created.collegeId()).isNull();
+        assertThat(created.pickupPointId()).isNull();
     }
 
     @Test
@@ -213,7 +258,9 @@ class ItemServiceWriteTest {
         ItemEntity existing = sampleItem(901L, 10L, ItemStatus.ON_SALE, 1, 0);
         when(itemMapper.selectById(901L)).thenReturn(existing);
         when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(901L, "items/10/202612/old.jpg", 0)));
-        when(itemMapper.updateById(any(ItemEntity.class))).thenReturn(0);
+        when(itemMapper.updateEditableFields(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+        )).thenReturn(0);
 
         ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
                 "修改标题", "修改描述信息", new BigDecimal("50.00"), null,
@@ -247,23 +294,31 @@ class ItemServiceWriteTest {
     }
 
     @Test
-    void updateItemDoesNotOverwriteConcurrentViewCountIncrement() {
+    void updateItemClearsOptionalFieldsAndImagesWithoutTouchingViewCount() {
         ItemEntity existing = sampleItem(903L, 10L, ItemStatus.ON_SALE, 2, 0);
         existing.setViewCount(42L);
         when(itemMapper.selectById(903L)).thenReturn(existing);
         when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(903L, "items/10/202612/1.jpg", 0)));
 
         ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
-                "更新标题", "更新描述文本", new BigDecimal("21.00"), null,
-                ItemCondition.LIKE_NEW, 1L, 1L, 1L, 2, List.of("items/10/202612/1.jpg")
+                "更新标题", "", new BigDecimal("21.00"), null,
+                ItemCondition.LIKE_NEW, 1L, null, null, 2, List.of()
         );
 
-        itemService.updateItem(10L, 903L, cmd);
+        ItemDetailData updated = itemService.updateItem(10L, 903L, cmd);
 
-        ArgumentCaptor<ItemEntity> captor = ArgumentCaptor.forClass(ItemEntity.class);
-        verify(itemMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getViewCount()).isNull();
-        assertThat(captor.getValue().getLockedStock()).isNull();
+        verify(itemMapper).updateEditableFields(
+                eq(903L), eq(1L), isNull(), isNull(),
+                eq("更新标题"), eq(""), eq(new BigDecimal("21.00")), isNull(),
+                eq(ItemCondition.LIKE_NEW), eq(2), isNull(), any(), eq(0)
+        );
+        verify(itemMapper, never()).updateById(any(ItemEntity.class));
+        verify(itemImageMapper).delete(any());
+        verify(itemImageMapper, never()).insert(any(ItemImageEntity.class));
+        assertThat(updated.viewCount()).isEqualTo(42L);
+        assertThat(updated.collegeId()).isNull();
+        assertThat(updated.pickupPointId()).isNull();
+        assertThat(updated.imageKeys()).isEmpty();
     }
 
     private ItemEntity sampleItem(Long id, Long sellerId, ItemStatus status, int stock, int lockedStock) {

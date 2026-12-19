@@ -30,8 +30,8 @@ export interface ItemSummary {
   id: number
   sellerId: number
   categoryId: number
-  collegeId: number
-  pickupPointId: number
+  collegeId: number | null
+  pickupPointId: number | null
   title: string
   price: number
   originalPrice: number | null
@@ -50,8 +50,8 @@ export interface ItemDetail {
   sellerNickname: string | null
   sellerCreditScore: number | null
   categoryId: number
-  collegeId: number
-  pickupPointId: number
+  collegeId: number | null
+  pickupPointId: number | null
   title: string
   description: string
   price: number
@@ -82,29 +82,29 @@ export interface ItemSearchParams {
 
 export interface CreateItemPayload {
   title: string
-  description: string
+  description?: string
   price: number
   originalPrice?: number | null
-  itemCondition: ItemCondition
+  itemCondition?: ItemCondition
   categoryId: number
-  collegeId: number
-  pickupPointId: number
-  stock: number
-  imageKeys: string[]
+  collegeId?: number | null
+  pickupPointId?: number | null
+  stock?: number
+  imageKeys?: string[]
   turnstileToken?: string
 }
 
 export interface UpdateItemPayload {
   title: string
-  description: string
+  description?: string
   price: number
   originalPrice?: number | null
-  itemCondition: ItemCondition
+  itemCondition?: ItemCondition
   categoryId: number
-  collegeId: number
-  pickupPointId: number
-  stock: number
-  imageKeys: string[]
+  collegeId?: number | null
+  pickupPointId?: number | null
+  stock?: number
+  imageKeys?: string[]
 }
 
 export async function searchItemsApi(params: ItemSearchParams): Promise<PageResult<ItemSummary>> {
