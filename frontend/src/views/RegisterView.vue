@@ -72,7 +72,10 @@ async function handleSubmit() {
 <template>
   <div class="auth-wrap">
     <el-card shadow="never" class="auth-card">
-      <template #header><strong>学生账号注册</strong></template>
+      <div class="auth-head">
+        <h2>创建账号</h2>
+        <p>加入学院二手平台，轻松校内面交</p>
+      </div>
       <el-form label-position="top" @submit.prevent="handleSubmit">
         <el-form-item label="学号" required>
           <el-input v-model="form.studentNo" placeholder="例如 202401001" />
@@ -97,12 +100,12 @@ async function handleSubmit() {
           </el-select>
         </el-form-item>
         <TurnstileWidget ref="turnstileRef" v-model="form.turnstileToken" action="register" />
-        <el-button type="primary" native-type="submit" :loading="submitting" style="width: 100%">
+        <el-button type="primary" size="large" native-type="submit" :loading="submitting" style="width: 100%">
           立即注册
         </el-button>
       </el-form>
       <div class="auth-footer">
-        已有账号？<router-link to="/login">去登录</router-link>
+        已有账号？<router-link to="/login" class="auth-link">去登录</router-link>
       </div>
     </el-card>
   </div>
@@ -112,16 +115,39 @@ async function handleSubmit() {
 .auth-wrap {
   display: flex;
   justify-content: center;
-  padding-top: 24px;
+  padding: 24px 0;
 }
 .auth-card {
   width: 100%;
-  max-width: 460px;
+  max-width: 440px;
+}
+.auth-head {
+  margin-bottom: 20px;
+}
+.auth-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.auth-head p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--campus-muted);
 }
 .auth-footer {
-  margin-top: 16px;
+  margin-top: 18px;
   text-align: center;
   font-size: 13px;
   color: var(--campus-muted);
+}
+.auth-link {
+  color: var(--campus-ink);
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: 4px;
+}
+.auth-link:hover {
+  text-decoration: underline;
 }
 </style>

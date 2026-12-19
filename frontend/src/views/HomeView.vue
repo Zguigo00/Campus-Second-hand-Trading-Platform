@@ -104,36 +104,35 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="hero-card">
+  <section class="intro-header">
     <div>
-      <h1>学院闲置交易 · 校内自提面交</h1>
-      <p>面向学院同学的二手教材、数码与宿舍好物平台：线上标价锁单，约定校内自提点当面验货交易。</p>
+      <h1 class="intro-title">学院闲置广场</h1>
+      <p class="intro-desc">同校闲置好物 · 线上锁单，约定校内自提点当面验货交易</p>
     </div>
-    <el-button type="warning" size="large" @click="router.push({ name: 'publish' })">
-      发布我的闲置
+    <el-button type="primary" size="large" round @click="router.push({ name: 'publish' })">
+      + 发布闲置
     </el-button>
   </section>
 
   <el-alert v-if="loadError" :title="loadError" type="info" show-icon class="mt-16" />
 
-  <el-alert
-    v-for="ann in announcements.slice(0, 2)"
-    :key="ann.id"
-    type="warning"
-    show-icon
-    :closable="false"
-    :title="`${ann.pinned ? '【置顶公告】' : '【校内公告】'}${ann.title}`"
-    :description="ann.content"
-    class="mt-16"
-  />
+  <div v-if="announcements.length" class="notice-stack">
+    <div v-for="ann in announcements.slice(0, 2)" :key="ann.id" class="notice-pill">
+      <span class="notice-tag">{{ ann.pinned ? '置顶' : '公告' }}</span>
+      <strong class="notice-title">{{ ann.title }}</strong>
+      <span class="notice-content">{{ ann.content }}</span>
+    </div>
+  </div>
 
-  <el-card shadow="never" class="mt-16">
-    <div class="filter-grid">
+  <section class="filter-bar">
+    <div class="filter-row">
       <el-input
         v-model="filters.keyword"
-        placeholder="搜索教材、数码、宿舍用品..."
+        placeholder="搜索教材、数码、宿舍好物..."
         clearable
+        class="search-input"
         @keyup.enter="handleSearch"
+        @clear="handleSearch"
       />
       <el-select v-model="filters.categoryId" placeholder="全部分类" clearable @change="handleSearch">
         <el-option v-for="c in reference.categories" :key="c.id" :label="c.name" :value="c.id" />
@@ -148,80 +147,101 @@ onMounted(async () => {
         <el-option label="价格从高到低" value="PRICE_DESC" />
       </el-select>
     </div>
-    <div class="filter-actions">
+
+    <div class="filter-subrow">
       <div class="price-range">
-        <span>价格区间：</span>
-        <el-input-number v-model="filters.minPrice" :min="0" :controls="false" placeholder="最低" size="small" />
-        <span>-</span>
-        <el-input-number v-model="filters.maxPrice" :min="0" :controls="false" placeholder="最高" size="small" />
+        <span class="range-label">价格</span>
+        <el-input-number
+          v-model="filters.minPrice"
+          :min="0"
+          :controls="false"
+          placeholder="最低 ¥"
+          size="small"
+          class="price-num"
+        />
+        <span class="range-sep">—</span>
+        <el-input-number
+          v-model="filters.maxPrice"
+          :min="0"
+          :controls="false"
+          placeholder="最高 ¥"
+          size="small"
+          class="price-num"
+        />
       </div>
       <div class="btn-group">
-        <el-button size="small" @click="resetFilters">重置</el-button>
-        <el-button size="small" type="primary" @click="handleSearch">筛选</el-button>
+        <el-button size="small" text @click="resetFilters">重置</el-button>
+        <el-button size="small" type="primary" @click="handleSearch">应用筛选</el-button>
       </div>
-    </div>
-  </el-card>
-
-  <section v-if="hotItems.length" class="mt-16">
-    <h2 class="section-title">学院热门关注</h2>
-    <div class="item-grid">
-      <el-card
-        v-for="item in hotItems"
-        :key="'hot-' + item.id"
-        shadow="hover"
-        class="item-card"
-        @click="router.push({ name: 'item-detail', params: { id: item.id } })"
-      >
-        <div class="cover-box">
-          <img v-if="item.coverImageUrl" :src="item.coverImageUrl" :alt="item.title" />
-          <div v-else class="cover-placeholder">暂无图片</div>
-          <span class="hot-badge">热门 · {{ item.viewCount }} 浏览</span>
-        </div>
-        <div class="item-body">
-          <div class="item-title">{{ item.title }}</div>
-          <div class="price-row">
-            <span class="price">¥{{ item.price }}</span>
-            <span v-if="item.originalPrice" class="orig-price">¥{{ item.originalPrice }}</span>
-          </div>
-          <div class="meta-row">
-            <el-tag size="small" effect="plain">{{ CONDITION_LABELS[item.itemCondition] }}</el-tag>
-            <span class="meta-text">{{ pickupName(item.pickupPointId) }}</span>
-          </div>
-        </div>
-      </el-card>
     </div>
   </section>
 
-  <section class="mt-16" v-loading="loading">
-    <h2 class="section-title">在售闲置（共 {{ total }} 件）</h2>
-    <div v-if="items.length" class="item-grid">
-      <el-card
-        v-for="item in items"
-        :key="item.id"
-        shadow="hover"
+  <section v-if="hotItems.length" class="section-block">
+    <div class="section-head">
+      <h2 class="section-title">热门关注</h2>
+      <span class="section-note">按校内浏览热度推荐</span>
+    </div>
+    <div class="item-grid">
+      <article
+        v-for="item in hotItems"
+        :key="'hot-' + item.id"
         class="item-card"
         @click="router.push({ name: 'item-detail', params: { id: item.id } })"
       >
         <div class="cover-box">
-          <img v-if="item.coverImageUrl" :src="item.coverImageUrl" :alt="item.title" />
+          <img v-if="item.coverImageUrl" :src="item.coverImageUrl" :alt="item.title" loading="lazy" />
           <div v-else class="cover-placeholder">暂无图片</div>
+          <span class="hot-badge">{{ item.viewCount }} 浏览</span>
         </div>
         <div class="item-body">
-          <div class="item-title">{{ item.title }}</div>
+          <h3 class="item-title">{{ item.title }}</h3>
           <div class="price-row">
-            <span class="price">¥{{ item.price }}</span>
+            <span class="price"><small>¥</small>{{ item.price }}</span>
             <span v-if="item.originalPrice" class="orig-price">¥{{ item.originalPrice }}</span>
           </div>
           <div class="meta-row">
-            <el-tag size="small" effect="plain">{{ CONDITION_LABELS[item.itemCondition] }}</el-tag>
+            <span class="cond-pill">{{ CONDITION_LABELS[item.itemCondition] }}</span>
+            <span class="meta-text">{{ pickupName(item.pickupPointId) }}</span>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section-block" v-loading="loading">
+    <div class="section-head">
+      <h2 class="section-title">全部在售</h2>
+      <span class="section-note">共 {{ total }} 件</span>
+    </div>
+
+    <div v-if="items.length" class="item-grid">
+      <article
+        v-for="item in items"
+        :key="item.id"
+        class="item-card"
+        @click="router.push({ name: 'item-detail', params: { id: item.id } })"
+      >
+        <div class="cover-box">
+          <img v-if="item.coverImageUrl" :src="item.coverImageUrl" :alt="item.title" loading="lazy" />
+          <div v-else class="cover-placeholder">暂无图片</div>
+        </div>
+        <div class="item-body">
+          <h3 class="item-title">{{ item.title }}</h3>
+          <div class="price-row">
+            <span class="price"><small>¥</small>{{ item.price }}</span>
+            <span v-if="item.originalPrice" class="orig-price">¥{{ item.originalPrice }}</span>
+          </div>
+          <div class="meta-row">
+            <span class="cond-pill">{{ CONDITION_LABELS[item.itemCondition] }}</span>
             <span class="meta-text">{{ collegeName(item.collegeId) }} · {{ pickupName(item.pickupPointId) }}</span>
           </div>
         </div>
-      </el-card>
+      </article>
     </div>
-    <el-card v-else shadow="never">
+
+    <div v-else class="empty-panel">
       <el-empty description="暂无符合条件的在售闲置，去发布第一件吧" />
-    </el-card>
+    </div>
 
     <div v-if="total > filters.size" class="pager-wrap">
       <el-pagination
@@ -236,40 +256,77 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.hero-card {
-  background: linear-gradient(135deg, #1d4ed8, #2563eb);
-  color: #fff;
-  padding: 26px 24px;
-  border-radius: 12px;
+.intro-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
+  padding: 6px 0 20px;
 }
-.hero-card h1 {
-  margin: 0 0 8px;
-  font-size: 24px;
-}
-.hero-card p {
+.intro-title {
   margin: 0;
-  opacity: 0.92;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--campus-ink);
+  line-height: 1.25;
+}
+.intro-desc {
+  margin: 6px 0 0;
   font-size: 14px;
+  color: var(--campus-muted);
 }
 .mt-16 {
   margin-top: 16px;
 }
-.section-title {
-  margin: 0 0 12px;
-  font-size: 18px;
+.notice-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
 }
-.filter-grid {
+.notice-pill {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 11px 16px;
+  border-radius: var(--campus-radius-md);
+  background: #ffffff;
+  border: 1px solid var(--campus-border);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.notice-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--campus-subtle);
+  color: var(--campus-ink);
+}
+.notice-title {
+  color: var(--campus-ink);
+}
+.notice-content {
+  color: var(--campus-muted);
+}
+.filter-bar {
+  background: var(--campus-surface);
+  border: 1px solid var(--campus-border);
+  border-radius: var(--campus-radius-lg);
+  padding: 16px;
+  box-shadow: var(--campus-shadow-sm);
+}
+.filter-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
+  grid-template-columns: 1.6fr 1fr 1fr 1fr;
+  gap: 10px;
 }
-.filter-actions {
+.filter-subrow {
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--campus-border);
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -280,34 +337,75 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.range-label {
   font-size: 13px;
   color: var(--campus-muted);
 }
+.range-sep {
+  color: #a1a1aa;
+  font-size: 12px;
+}
+.price-num {
+  width: 104px;
+}
 .btn-group {
   display: inline-flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+}
+.section-block {
+  margin-top: 32px;
+}
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.section-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--campus-ink);
+}
+.section-note {
+  font-size: 12px;
+  color: var(--campus-muted);
 }
 .item-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(244px, 1fr));
+  gap: 20px;
 }
 .item-card {
+  background: var(--campus-surface);
+  border: 1px solid var(--campus-border);
+  border-radius: var(--campus-radius-lg);
+  overflow: hidden;
   cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
-.item-card :deep(.el-card__body) {
-  padding: 0;
+.item-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--campus-shadow-md);
+  border-color: var(--campus-border-strong);
 }
 .cover-box {
   position: relative;
   aspect-ratio: 4 / 3;
-  background: #f1f5f9;
+  background: var(--campus-subtle);
   overflow: hidden;
 }
 .cover-box img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.35s ease;
+}
+.item-card:hover .cover-box img {
+  transform: scale(1.03);
 }
 .cover-placeholder {
   width: 100%;
@@ -315,54 +413,74 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--campus-muted);
+  color: #a1a1aa;
   font-size: 13px;
 }
 .hot-badge {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  background: rgba(234, 88, 12, 0.92);
-  color: #fff;
-  font-size: 12px;
-  padding: 2px 8px;
+  top: 10px;
+  left: 10px;
+  background: rgba(24, 24, 27, 0.72);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
   border-radius: 999px;
 }
 .item-body {
-  padding: 12px;
+  padding: 14px 16px 16px;
 }
 .item-title {
+  margin: 0;
   font-weight: 600;
   font-size: 15px;
-  line-height: 1.4;
+  line-height: 1.45;
+  color: var(--campus-ink);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 42px;
+  min-height: 43px;
 }
 .price-row {
-  margin-top: 8px;
+  margin-top: 10px;
   display: flex;
   align-items: baseline;
   gap: 8px;
+  font-variant-numeric: tabular-nums;
 }
 .price {
-  color: #dc2626;
+  color: var(--campus-ink);
   font-size: 20px;
   font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.price small {
+  font-size: 13px;
+  font-weight: 600;
+  margin-right: 1px;
 }
 .orig-price {
-  color: var(--campus-muted);
+  color: #a1a1aa;
   font-size: 12px;
   text-decoration: line-through;
 }
 .meta-row {
-  margin-top: 8px;
+  margin-top: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.cond-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--campus-subtle);
+  color: var(--campus-secondary);
+  flex-shrink: 0;
 }
 .meta-text {
   font-size: 12px;
@@ -371,9 +489,30 @@ onMounted(async () => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.empty-panel {
+  background: var(--campus-surface);
+  border: 1px solid var(--campus-border);
+  border-radius: var(--campus-radius-lg);
+  padding: 24px;
+}
 .pager-wrap {
-  margin-top: 20px;
+  margin-top: 28px;
   display: flex;
   justify-content: center;
+}
+@media (max-width: 768px) {
+  .intro-title {
+    font-size: 22px;
+  }
+  .filter-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .search-input {
+    grid-column: 1 / -1;
+  }
+  .item-grid {
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 12px;
+  }
 }
 </style>

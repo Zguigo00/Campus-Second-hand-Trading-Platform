@@ -561,8 +561,8 @@ onMounted(loadDetail)
 .mt-16 { margin-top: 16px; }
 .main-img {
   aspect-ratio: 4 / 3;
-  background: #f1f5f9;
-  border-radius: 8px;
+  background: var(--campus-subtle);
+  border-radius: var(--campus-radius-md);
   overflow: hidden;
 }
 .main-img img {
@@ -577,14 +577,18 @@ onMounted(loadDetail)
   flex-wrap: wrap;
 }
 .thumbs img {
-  width: 64px;
-  height: 64px;
+  width: 60px;
+  height: 60px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: 10px;
   cursor: pointer;
   border: 2px solid transparent;
+  opacity: 0.72;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
 }
+.thumbs img:hover,
 .thumbs img.active {
+  opacity: 1;
   border-color: var(--campus-primary);
 }
 .status-line {
@@ -594,35 +598,40 @@ onMounted(loadDetail)
 }
 .views {
   margin-left: auto;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--campus-muted);
 }
 .detail-title {
-  margin: 12px 0;
+  margin: 14px 0 12px;
   font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
 }
 .price-box {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  background: #fef2f2;
-  padding: 12px 16px;
-  border-radius: 8px;
+  background: var(--campus-subtle);
+  padding: 14px 18px;
+  border-radius: var(--campus-radius-md);
+  font-variant-numeric: tabular-nums;
 }
 .price {
-  color: #dc2626;
+  color: var(--campus-ink);
   font-size: 28px;
   font-weight: 700;
+  letter-spacing: -0.025em;
 }
 .orig-price {
-  color: var(--campus-muted);
+  color: #a1a1aa;
   text-decoration: line-through;
   font-size: 14px;
 }
 .meetup-note {
   margin-left: auto;
   font-size: 12px;
-  color: #991b1b;
+  color: var(--campus-muted);
 }
 .muted {
   color: var(--campus-muted);

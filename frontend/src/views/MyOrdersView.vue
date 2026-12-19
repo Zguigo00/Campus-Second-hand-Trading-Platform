@@ -251,7 +251,8 @@ onMounted(loadOrders)
 .total {
   font-size: 18px;
   font-weight: 700;
-  color: #dc2626;
+  color: var(--campus-ink);
+  font-variant-numeric: tabular-nums;
 }
 .qty {
   font-size: 12px;

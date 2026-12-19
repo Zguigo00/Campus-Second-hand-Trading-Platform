@@ -54,14 +54,18 @@ async function handleSubmit() {
 <template>
   <div class="auth-wrap">
     <el-card shadow="never" class="auth-card">
-      <template #header><strong>登录学院二手交易平台</strong></template>
+      <div class="auth-head">
+        <h2>欢迎回来</h2>
+        <p>使用学号或学院邮箱登录闲置平台</p>
+      </div>
       <el-form label-position="top" @submit.prevent="handleSubmit">
         <el-form-item label="学号或学院邮箱">
-          <el-input v-model="form.account" placeholder="请输入学号或邮箱" autocomplete="username" />
+          <el-input v-model="form.account" size="large" placeholder="请输入学号或邮箱" autocomplete="username" />
         </el-form-item>
         <el-form-item label="密码">
           <el-input
             v-model="form.password"
+            size="large"
             type="password"
             show-password
             placeholder="请输入密码"
@@ -69,12 +73,12 @@ async function handleSubmit() {
           />
         </el-form-item>
         <TurnstileWidget ref="turnstileRef" v-model="form.turnstileToken" action="login" />
-        <el-button type="primary" native-type="submit" :loading="submitting" style="width: 100%">
+        <el-button type="primary" size="large" native-type="submit" :loading="submitting" style="width: 100%">
           登录
         </el-button>
       </el-form>
       <div class="auth-footer">
-        还没有账号？<router-link to="/register">去注册</router-link>
+        还没有账号？<router-link to="/register" class="auth-link">去注册</router-link>
       </div>
     </el-card>
   </div>
@@ -84,16 +88,39 @@ async function handleSubmit() {
 .auth-wrap {
   display: flex;
   justify-content: center;
-  padding-top: 32px;
+  padding: 40px 0;
 }
 .auth-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 400px;
+}
+.auth-head {
+  margin-bottom: 22px;
+}
+.auth-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.auth-head p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--campus-muted);
 }
 .auth-footer {
-  margin-top: 16px;
+  margin-top: 18px;
   text-align: center;
   font-size: 13px;
   color: var(--campus-muted);
+}
+.auth-link {
+  color: var(--campus-ink);
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: 4px;
+}
+.auth-link:hover {
+  text-decoration: underline;
 }
 </style>

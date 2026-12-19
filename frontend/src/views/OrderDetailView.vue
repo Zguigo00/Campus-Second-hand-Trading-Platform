@@ -601,38 +601,43 @@ onMounted(loadOrder)
   margin-top: 4px;
 }
 .verify-code-box {
-  background: #eff6ff;
-  border: 1px dashed #3b82f6;
-  border-radius: 10px;
-  padding: 16px;
+  background: var(--campus-subtle);
+  border: 1px dashed var(--campus-border-strong);
+  border-radius: var(--campus-radius-md);
+  padding: 20px;
   text-align: center;
-  margin: 16px 0;
+  margin: 18px 0;
 }
 .verify-label {
-  font-size: 13px;
-  color: #1d4ed8;
+  font-size: 12px;
+  color: var(--campus-muted);
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .verify-code {
-  font-size: 32px;
+  font-size: 34px;
   font-weight: 800;
-  letter-spacing: 8px;
-  color: #1e3a8a;
+  letter-spacing: 10px;
+  color: var(--campus-ink);
   margin: 8px 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .verify-tip {
   font-size: 12px;
-  color: #475569;
+  color: var(--campus-muted);
 }
 .item-link {
-  color: var(--campus-primary);
+  color: var(--campus-ink);
   text-decoration: none;
   font-weight: 600;
 }
+.item-link:hover {
+  text-decoration: underline;
+}
 .price {
-  color: #dc2626;
+  color: var(--campus-ink);
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
 }
 .action-panel {
   display: flex;

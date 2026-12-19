@@ -209,14 +209,15 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  padding: 14px 16px;
+  padding: 15px 18px;
   border: 1px solid var(--campus-border);
-  border-radius: 8px;
-  background: #fff;
+  border-radius: var(--campus-radius-md);
+  background: #ffffff;
+  transition: border-color 0.15s ease;
 }
 .notif-row.unread {
-  background: #f0f9ff;
-  border-color: #bae6fd;
+  background: #fafafa;
+  border-color: var(--campus-border-strong);
 }
 .notif-main {
   flex: 1;

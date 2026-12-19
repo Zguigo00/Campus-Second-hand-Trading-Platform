@@ -303,12 +303,12 @@ onUnmounted(() => {
 .session-list {
   border-right: 1px solid var(--campus-border);
   overflow-y: auto;
-  background: #f8fafc;
+  background: #fafafa;
 }
 .pane-header {
-  padding: 14px 16px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--campus-border);
-  background: #fff;
+  background: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -316,18 +316,18 @@ onUnmounted(() => {
 }
 .session-item {
   display: flex;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 13px 16px;
   cursor: pointer;
-  border-bottom: 1px solid #e2e8f0;
-  transition: background-color 0.15s;
+  border-bottom: 1px solid var(--campus-border);
+  transition: background-color 0.15s ease;
 }
 .session-item:hover {
-  background: #f1f5f9;
+  background: var(--campus-subtle);
 }
 .session-item.active {
-  background: #eff6ff;
-  border-left: 3px solid var(--campus-primary);
+  background: #ffffff;
+  box-shadow: inset 3px 0 0 var(--campus-primary);
 }
 .session-thumb {
   width: 48px;
@@ -386,10 +386,10 @@ onUnmounted(() => {
 }
 .credit-pill {
   margin-left: 8px;
-  font-size: 12px;
-  color: #0369a1;
-  background: #e0f2fe;
-  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--campus-secondary);
+  background: var(--campus-subtle);
+  padding: 2px 9px;
   border-radius: 999px;
 }
 .sub-item-line {
@@ -398,19 +398,23 @@ onUnmounted(() => {
   margin-top: 4px;
 }
 .item-link {
-  color: var(--campus-primary);
+  color: var(--campus-ink);
+  font-weight: 500;
   text-decoration: none;
+}
+.item-link:hover {
+  text-decoration: underline;
 }
 .item-price {
   margin-left: 6px;
-  color: #dc2626;
+  color: var(--campus-ink);
   font-weight: 600;
 }
 .message-list {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
-  background: #f8fafc;
+  padding: 18px;
+  background: #fafafa;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -425,14 +429,15 @@ onUnmounted(() => {
 .msg-bubble {
   max-width: 72%;
   padding: 10px 14px;
-  border-radius: 12px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--campus-border);
   color: var(--campus-ink);
 }
 .msg-row.mine .msg-bubble {
-  background: #dbeafe;
-  border-color: #93c5fd;
+  background: var(--campus-primary);
+  border-color: var(--campus-primary);
+  color: #ffffff;
 }
 .msg-text {
   white-space: pre-wrap;
@@ -445,6 +450,9 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--campus-muted);
   text-align: right;
+}
+.msg-row.mine .msg-time {
+  color: rgba(255, 255, 255, 0.65);
 }
 .composer {
   display: flex;
