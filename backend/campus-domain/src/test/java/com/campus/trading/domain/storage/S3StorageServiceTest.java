@@ -103,4 +103,27 @@ class S3StorageServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
     }
+
+    @Test
+    void realR2PresignerSignsOnlyBrowserCompatibleHeadersWithoutChecksumParams() {
+        StorageProperties r2Props = new StorageProperties();
+        r2Props.setEndpoint("https://fab7a607a6a095c7531749d3ef061f3a.r2.cloudflarestorage.com");
+        r2Props.setRegion("auto");
+        r2Props.setAccessKey("test-access-key");
+        r2Props.setSecretKey("test-secret-key");
+        r2Props.setPublicBucket("campus-items-public");
+        r2Props.setPrivateBucket("campus-evidence-private");
+        r2Props.setPublicBaseUrl("https://campus-img.zguigo.shop");
+        r2Props.setPathStyleAccess(false);
+
+        S3StorageConfig cfg = new S3StorageConfig();
+        try (S3Presigner realPresigner = cfg.s3Presigner(r2Props)) {
+            S3StorageService realService = new S3StorageService(r2Props, s3Client, realPresigner);
+            PresignedUploadResult result = realService.generatePresignedPut(StorageBucketType.PUBLIC_ITEMS, 7L, "image/jpeg", 12345L);
+            assertThat(result.uploadUrl())
+                    .startsWith("https://campus-items-public.fab7a607a6a095c7531749d3ef061f3a.r2.cloudflarestorage.com/items/7/")
+                    .contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost")
+                    .doesNotContain("x-amz-checksum");
+        }
+    }
 }

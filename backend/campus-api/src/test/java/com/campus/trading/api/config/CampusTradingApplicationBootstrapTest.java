@@ -1,8 +1,11 @@
 package com.campus.trading.api.config;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.trading.api.CampusTradingApplication;
 import com.campus.trading.common.redis.DualRedisConfig;
+import com.campus.trading.domain.config.MybatisPlusConfig;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.actuate.autoconfigure.data.redis.RedisHealthContributorAutoConfiguration;
 import org.springframework.boot.actuate.autoconfigure.data.redis.RedisReactiveHealthContributorAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -53,5 +56,12 @@ class CampusTradingApplicationBootstrapTest {
                     assertThat(context).hasBean("cacheRedisTemplate");
                     assertThat(context).hasBean("stateRedisTemplate");
                 });
+    }
+
+    @Test
+    void mapperScanRestrictsToBaseMapperSoServiceInterfacesAreNotHijacked() {
+        MapperScan mapperScan = MybatisPlusConfig.class.getAnnotation(MapperScan.class);
+        assertThat(mapperScan).isNotNull();
+        assertThat(mapperScan.markerInterface()).isEqualTo(BaseMapper.class);
     }
 }
