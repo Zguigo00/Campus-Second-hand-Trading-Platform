@@ -64,8 +64,9 @@ services:
       redis-state:
         condition: service_healthy
     environment:
+      TZ: Asia/Shanghai
       SPRING_PROFILES_ACTIVE: prod
-      JAVA_OPTS: "-Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:+UseG1GC -XX:+UseContainerSupport"
+      JAVA_OPTS: "-Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:+UseG1GC -XX:+UseContainerSupport -Duser.timezone=Asia/Shanghai"
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-campus_trading}

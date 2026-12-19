@@ -18,6 +18,8 @@ public class OrderTimeoutConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(OrderTimeoutConsumer.class);
     private static final int BATCH_SIZE = 50;
+    private static final int MAX_RETRIES = 5;
+    private static final int MAX_FALLBACK_PAGES = 10;
     private static final long REQUEUE_BACKOFF_MS = 15_000L;
 
     private final Optional<OutboxRedisDelayPublisher> redisDelayPublisher;
@@ -68,13 +70,17 @@ public class OrderTimeoutConsumer {
             }
             try {
                 boolean cancelled = orderService.cancelExpiredOrder(orderId, expectedStatus);
+                publisher.clearRetryCount(member);
                 if (cancelled) {
                     log.info("Auto-cancelled expired order {} from status {}", orderId, expectedStatus);
                 }
             } catch (Exception ex) {
-                log.warn("Failed to cancel expired order {}, re-queuing member {}: {}", orderId, member, ex.getMessage());
+                log.warn("Failed to cancel expired order {}, scheduling retry for {}: {}", orderId, member, ex.getMessage());
                 try {
-                    publisher.requeueMember(member, System.currentTimeMillis() + REQUEUE_BACKOFF_MS);
+                    boolean requeued = publisher.requeueOrMoveToDlq(member, System.currentTimeMillis() + REQUEUE_BACKOFF_MS, MAX_RETRIES);
+                    if (!requeued) {
+                        log.error("Delay member {} exceeded {} retries and moved to DLQ", member, MAX_RETRIES);
+                    }
                 } catch (Exception requeueEx) {
                     log.warn("Failed to re-queue member {}: {}", member, requeueEx.getMessage());
                 }
@@ -84,16 +90,27 @@ public class OrderTimeoutConsumer {
 
     @Scheduled(fixedDelayString = "${app.order.db-fallback-interval-ms:60000}")
     public void scanExpiredOrdersFallback() {
-        List<OrderEntity> expiredOrders = orderMapper.findExpiredOrders(LocalDateTime.now(OrderService.APP_ZONE), BATCH_SIZE);
-        for (OrderEntity order : expiredOrders) {
-            try {
-                OrderStatus expectedStatus = OrderStatus.valueOf(order.getStatus());
-                boolean cancelled = orderService.cancelExpiredOrder(order.getId(), expectedStatus);
-                if (cancelled) {
-                    log.info("DB fallback auto-cancelled expired order {} from status {}", order.getId(), expectedStatus);
+        LocalDateTime now = LocalDateTime.now(OrderService.APP_ZONE);
+        long cursor = 0L;
+        for (int page = 0; page < MAX_FALLBACK_PAGES; page++) {
+            List<OrderEntity> expiredOrders = orderMapper.findExpiredOrders(cursor, now, BATCH_SIZE);
+            if (expiredOrders.isEmpty()) {
+                break;
+            }
+            for (OrderEntity order : expiredOrders) {
+                cursor = Math.max(cursor, order.getId());
+                try {
+                    OrderStatus expectedStatus = OrderStatus.valueOf(order.getStatus());
+                    boolean cancelled = orderService.cancelExpiredOrder(order.getId(), expectedStatus);
+                    if (cancelled) {
+                        log.info("DB fallback auto-cancelled expired order {} from status {}", order.getId(), expectedStatus);
+                    }
+                } catch (Exception ex) {
+                    log.warn("DB fallback failed to cancel expired order {}: {}", order.getId(), ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.warn("DB fallback failed to cancel expired order {}: {}", order.getId(), ex.getMessage());
+            }
+            if (expiredOrders.size() < BATCH_SIZE) {
+                break;
             }
         }
     }

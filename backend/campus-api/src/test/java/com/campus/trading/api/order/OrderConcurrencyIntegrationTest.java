@@ -81,7 +81,8 @@ class OrderConcurrencyIntegrationTest {
         mysql = new MySQLContainer<>("mysql:8.0.40")
                 .withDatabaseName("campus_trading_it")
                 .withUsername("campus_it")
-                .withPassword("campus_it_pass");
+                .withPassword("campus_it_pass")
+                .withEnv("TZ", "Asia/Shanghai");
         redisCache = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
         redisState = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
         mysql.start();
@@ -244,10 +245,13 @@ class OrderConcurrencyIntegrationTest {
         assertThat(sent).isNotNull();
         assertThat(sent.getStatus()).isEqualTo(OutboxEventStatus.SENT.name());
 
-        Thread.sleep(1300L);
-        orderTimeoutConsumer.pollDelayQueue();
-
+        long deadline = System.currentTimeMillis() + 5_000L;
         OrderEntity reloadedOrder = orderMapper.selectById(order.id());
+        while (System.currentTimeMillis() < deadline && !OrderStatus.CANCELLED.name().equals(reloadedOrder.getStatus())) {
+            Thread.sleep(200L);
+            orderTimeoutConsumer.pollDelayQueue();
+            reloadedOrder = orderMapper.selectById(order.id());
+        }
         assertThat(reloadedOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED.name());
 
         ItemEntity reloadedItem = itemMapper.selectById(item.getId());
@@ -275,6 +279,45 @@ class OrderConcurrencyIntegrationTest {
 
         assertThat(firstDrain).containsEntry(testItemId, 5L);
         assertThat(secondDrain).isEmpty();
+    }
+
+    @Test
+    void offShelfLockedItemTransitionsToSoldOnCompleteAndStaysOffShelfOnCancel() {
+        UserEntity seller = seedUser("shelf-seller");
+        UserEntity buyer = seedUser("shelf-buyer");
+
+        // Case 1: LOCKED -> OFF_SHELF -> COMPLETED -> SOLD
+        ItemEntity item1 = seedItem(seller.getId(), 1);
+        OrderDetailData order1 = orderService.placeOrder(buyer.getId(), new PlaceOrderCommand(item1.getId(), 1, 1L, null));
+        ItemEntity patch1 = new ItemEntity();
+        patch1.setId(item1.getId());
+        patch1.setStatus(ItemStatus.OFF_SHELF);
+        patch1.setVersion(itemMapper.selectById(item1.getId()).getVersion());
+        assertThat(itemMapper.updateById(patch1)).isEqualTo(1);
+
+        orderService.confirmOrder(seller.getId(), order1.id(), 1L, "图书馆");
+        orderService.completeOrder(buyer.getId(), order1.id(), null);
+
+        ItemEntity completedItem = itemMapper.selectById(item1.getId());
+        assertThat(completedItem.getStock()).isEqualTo(0);
+        assertThat(completedItem.getLockedStock()).isEqualTo(0);
+        assertThat(completedItem.getStatus()).isEqualTo(ItemStatus.SOLD);
+
+        // Case 2: LOCKED -> OFF_SHELF -> CANCELLED -> stays OFF_SHELF (never relisted)
+        ItemEntity item2 = seedItem(seller.getId(), 1);
+        OrderDetailData order2 = orderService.placeOrder(buyer.getId(), new PlaceOrderCommand(item2.getId(), 1, 1L, null));
+        ItemEntity patch2 = new ItemEntity();
+        patch2.setId(item2.getId());
+        patch2.setStatus(ItemStatus.OFF_SHELF);
+        patch2.setVersion(itemMapper.selectById(item2.getId()).getVersion());
+        assertThat(itemMapper.updateById(patch2)).isEqualTo(1);
+
+        orderService.cancelPendingByBuyer(buyer.getId(), order2.id(), "不需要了");
+
+        ItemEntity cancelledItem = itemMapper.selectById(item2.getId());
+        assertThat(cancelledItem.getStock()).isEqualTo(1);
+        assertThat(cancelledItem.getLockedStock()).isEqualTo(0);
+        assertThat(cancelledItem.getStatus()).isEqualTo(ItemStatus.OFF_SHELF);
     }
 
     private UserEntity seedUser(String prefix) {

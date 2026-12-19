@@ -1,0 +1,15 @@
+spring:
+  autoconfigure:
+    exclude: []
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+
+app:
+  messaging:
+    mode: rabbitmq
+    rabbitmq:
+      delay-exchange: campus.order.delay.exchange
+      delay-routing-key: order.timeout.delay

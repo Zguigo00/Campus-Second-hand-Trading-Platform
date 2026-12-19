@@ -16,6 +16,9 @@ import java.util.List;
 public class OutboxRedisDelayPublisher implements DomainEventPublisher {
 
     public static final String DELAY_QUEUE_KEY = "delay:orders:timeout";
+    public static final String DELAY_RETRY_HASH_KEY = "delay:orders:retry";
+    public static final String DELAY_DLQ_KEY = "delay:orders:dlq";
+    private static final int MAX_BATCH_SIZE = 500;
 
     private final StringRedisTemplate stateRedisTemplate;
     private final DefaultRedisScript<List> popDueScript;
@@ -35,11 +38,12 @@ public class OutboxRedisDelayPublisher implements DomainEventPublisher {
 
     @SuppressWarnings("unchecked")
     public List<String> popDueMembers(long nowEpochMs, int batchSize) {
+        int clamped = Math.min(MAX_BATCH_SIZE, Math.max(1, batchSize));
         List<Object> raw = stateRedisTemplate.execute(
                 popDueScript,
                 List.of(DELAY_QUEUE_KEY),
                 String.valueOf(nowEpochMs),
-                String.valueOf(batchSize)
+                String.valueOf(clamped)
         );
         if (raw == null || raw.isEmpty()) {
             return Collections.emptyList();
@@ -47,7 +51,18 @@ public class OutboxRedisDelayPublisher implements DomainEventPublisher {
         return raw.stream().map(String::valueOf).toList();
     }
 
-    public void requeueMember(String member, long retryAtEpochMs) {
+    public boolean requeueOrMoveToDlq(String member, long retryAtEpochMs, int maxRetries) {
+        Long attempts = stateRedisTemplate.opsForHash().increment(DELAY_RETRY_HASH_KEY, member, 1L);
+        if (attempts != null && attempts >= maxRetries) {
+            stateRedisTemplate.opsForZSet().add(DELAY_DLQ_KEY, member, (double) System.currentTimeMillis());
+            stateRedisTemplate.opsForHash().delete(DELAY_RETRY_HASH_KEY, member);
+            return false;
+        }
         stateRedisTemplate.opsForZSet().add(DELAY_QUEUE_KEY, member, (double) retryAtEpochMs);
+        return true;
+    }
+
+    public void clearRetryCount(String member) {
+        stateRedisTemplate.opsForHash().delete(DELAY_RETRY_HASH_KEY, member);
     }
 }

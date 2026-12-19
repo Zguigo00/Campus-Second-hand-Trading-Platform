@@ -4,6 +4,8 @@ import com.campus.trading.api.advice.GlobalExceptionHandler;
 import com.campus.trading.api.config.SecurityConfig;
 import com.campus.trading.api.security.JwtAuthenticationFilter;
 import com.campus.trading.common.idempotent.IdempotencyTokenService;
+import com.campus.trading.common.idempotent.IdempotentAspect;
+import com.campus.trading.common.ratelimit.RateLimitAspect;
 import com.campus.trading.common.security.JwtProperties;
 import com.campus.trading.common.security.JwtTokenProvider;
 import com.campus.trading.common.web.TraceIdFilter;
@@ -17,12 +19,15 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -85,8 +90,8 @@ class OrderControllerSecurityTest {
                 20L, "买家", 100, 10L, "卖家", 100,
                 1, new BigDecimal("120.00"), new BigDecimal("120.00"),
                 OrderStatus.PENDING_CONFIRM, 1L, "图书馆南门", "明晚7点",
-                null, LocalDateTime.now().plusHours(24), null,
-                null, null, null, null, null, LocalDateTime.now()
+                null, LocalDateTime.now(OrderService.APP_ZONE).plusHours(24), null,
+                null, null, null, null, null, LocalDateTime.now(OrderService.APP_ZONE)
         );
         when(orderService.placeOrder(eq(20L), any())).thenReturn(detail);
 
@@ -112,6 +117,26 @@ class OrderControllerSecurityTest {
                         .content("{\"itemId\":null,\"quantity\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(40001));
+    }
+
+    @Test
+    void invalidOrderStatusQueryReturns400AndRateLimitRunsBeforeIdempotentAspect() throws Exception {
+        when(authService.isAccessTokenValid(eq(20L), any())).thenReturn(true);
+        String token = jwtTokenProvider.generateAccessToken(20L, "STUDENT");
+
+        mockMvc.perform(get("/api/orders")
+                        .header("Authorization", "Bearer " + token)
+                        .param("status", "NOT_A_VALID_STATUS"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40000));
+
+        mockMvc.perform(get("/api/orders/abc")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(40400));
+
+        int rateLimitOrder = AnnotationAwareOrderComparator.INSTANCE.compare(RateLimitAspect.class, IdempotentAspect.class);
+        assertThat(rateLimitOrder).isLessThan(0);
     }
 
     @TestConfiguration

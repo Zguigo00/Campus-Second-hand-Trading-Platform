@@ -51,7 +51,27 @@ export function getAvailableOrderActions(
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(iso)
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)
+  const normalized = hasExplicitZone ? iso : `${iso}+08:00`
+  const d = new Date(normalized)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('zh-CN', { hour12: false })
+  return d.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+}
+
+export type TokenRetryStrategy = 'REFRESH' | 'KEEP' | 'UNKNOWN_OUTCOME'
+
+export function shouldRefreshIdempotencyTokenAfterOrderError(
+  httpStatus?: number,
+  apiCode?: number
+): TokenRetryStrategy {
+  if (!httpStatus) {
+    return 'UNKNOWN_OUTCOME'
+  }
+  if (httpStatus === 429 || (httpStatus === 400 && apiCode === 40001)) {
+    return 'KEEP'
+  }
+  if (httpStatus >= 500) {
+    return 'UNKNOWN_OUTCOME'
+  }
+  return 'REFRESH'
 }

@@ -39,7 +39,7 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
 
     @Update("""
             UPDATE items
-            SET status = CASE WHEN stock = 0 AND locked_stock - #{quantity} = 0 AND status IN ('LOCKED', 'ON_SALE') THEN 'SOLD' ELSE status END,
+            SET status = CASE WHEN stock = 0 AND locked_stock - #{quantity} = 0 AND status IN ('LOCKED', 'ON_SALE', 'OFF_SHELF') THEN 'SOLD' ELSE status END,
                 locked_stock = locked_stock - #{quantity},
                 version = version + 1
             WHERE id = #{itemId}

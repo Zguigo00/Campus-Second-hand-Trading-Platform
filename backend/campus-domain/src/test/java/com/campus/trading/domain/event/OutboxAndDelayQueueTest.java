@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.amqp.core.MessagePostProcessor;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 
@@ -56,7 +58,7 @@ class OutboxAndDelayQueueTest {
     void outboxRelayMarksSentOnSuccessAndRetriesOnFailure() {
         OutboxEventEntity okEvent = event(1L, OutboxEventType.ORDER_CONFIRM_TIMEOUT.name(), "101");
         OutboxEventEntity failEvent = event(2L, OutboxEventType.ORDER_MEETUP_TIMEOUT.name(), "102");
-        when(outboxEventMapper.findPendingBatch(50)).thenReturn(List.of(okEvent, failEvent));
+        when(outboxEventMapper.findPendingBatch(any(LocalDateTime.class), eq(50))).thenReturn(List.of(okEvent, failEvent));
         doNothing()
                 .when(domainEventPublisher)
                 .publishDelayed(eq(OutboxEventType.ORDER_CONFIRM_TIMEOUT.name()), eq("101"), anyString(), any(Instant.class));
@@ -87,24 +89,41 @@ class OutboxAndDelayQueueTest {
     }
 
     @Test
-    void timeoutConsumerProcessesDueMembersRequeuesTransientFailuresAndRunsDbFallback() {
+    void rabbitMqDelayPublisherSendsDelayedMessageToConfiguredExchange() {
+        RabbitTemplate rabbitTemplate = org.mockito.Mockito.mock(RabbitTemplate.class);
+        RabbitMqDelayPublisher publisher = new RabbitMqDelayPublisher(rabbitTemplate, "campus.order.delay.exchange", "order.timeout.delay");
+
+        publisher.publishDelayed(OutboxEventType.ORDER_CONFIRM_TIMEOUT.name(), "888", "{\"orderId\":888}", Instant.now().plusSeconds(60));
+
+        verify(rabbitTemplate).convertAndSend(
+                eq("campus.order.delay.exchange"),
+                eq("order.timeout.delay"),
+                eq("{\"orderId\":888}"),
+                any(MessagePostProcessor.class)
+        );
+    }
+
+    @Test
+    void timeoutConsumerProcessesDueMembersRequeuesWithDlqBoundAndAdvancesFallbackCursor() {
         OutboxRedisDelayPublisher delayPublisher = org.mockito.Mockito.mock(OutboxRedisDelayPublisher.class);
         when(delayPublisher.popDueMembers(anyLong(), eq(50)))
                 .thenReturn(List.of("ORDER_CONFIRM_TIMEOUT:701", "ORDER_MEETUP_TIMEOUT:702"));
         when(orderService.cancelExpiredOrder(701L, OrderStatus.PENDING_CONFIRM)).thenReturn(true);
         when(orderService.cancelExpiredOrder(702L, OrderStatus.MEETUP_PENDING))
                 .thenThrow(new RuntimeException("db connection reset"));
+        when(delayPublisher.requeueOrMoveToDlq(eq("ORDER_MEETUP_TIMEOUT:702"), anyLong(), eq(5))).thenReturn(true);
 
         OrderTimeoutConsumer consumer = new OrderTimeoutConsumer(Optional.of(delayPublisher), orderService, orderMapper);
         consumer.pollDelayQueue();
 
         verify(orderService).cancelExpiredOrder(701L, OrderStatus.PENDING_CONFIRM);
-        verify(delayPublisher).requeueMember(eq("ORDER_MEETUP_TIMEOUT:702"), anyLong());
+        verify(delayPublisher).clearRetryCount("ORDER_CONFIRM_TIMEOUT:701");
+        verify(delayPublisher).requeueOrMoveToDlq(eq("ORDER_MEETUP_TIMEOUT:702"), anyLong(), eq(5));
 
         OrderEntity dbExpired = new OrderEntity();
         dbExpired.setId(703L);
         dbExpired.setStatus(OrderStatus.PENDING_CONFIRM.name());
-        when(orderMapper.findExpiredOrders(any(LocalDateTime.class), eq(50))).thenReturn(List.of(dbExpired));
+        when(orderMapper.findExpiredOrders(eq(0L), any(LocalDateTime.class), eq(50))).thenReturn(List.of(dbExpired));
         when(orderService.cancelExpiredOrder(703L, OrderStatus.PENDING_CONFIRM)).thenReturn(true);
 
         consumer.scanExpiredOrdersFallback();
@@ -120,7 +139,7 @@ class OutboxAndDelayQueueTest {
         e.setAggregateId(aggregateId);
         e.setPayload("{\"orderId\":" + aggregateId + "}");
         e.setStatus(OutboxEventStatus.PENDING.name());
-        e.setExecuteAt(LocalDateTime.now().plusMinutes(5));
+        e.setExecuteAt(LocalDateTime.now(OrderService.APP_ZONE).plusMinutes(5));
         e.setRetryCount(0);
         return e;
     }

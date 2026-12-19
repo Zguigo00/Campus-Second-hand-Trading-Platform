@@ -17,7 +17,8 @@ COPY --from=builder /build/campus-api/target/campus-api-*.jar app.jar
 RUN chown -R appuser:appgroup /app
 USER appuser
 EXPOSE 8080
-ENV JAVA_OPTS="-Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:+UseG1GC -XX:+UseContainerSupport"
+ENV TZ="Asia/Shanghai"
+ENV JAVA_OPTS="-Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:+UseG1GC -XX:+UseContainerSupport -Duser.timezone=Asia/Shanghai"
 HEALTHCHECK --interval=20s --timeout=5s --start-period=40s --retries=5 \
   CMD wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP || exit 1
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

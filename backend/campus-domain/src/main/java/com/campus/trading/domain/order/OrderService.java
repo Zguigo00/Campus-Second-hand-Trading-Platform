@@ -24,6 +24,8 @@ import com.campus.trading.domain.user.UserEntity;
 import com.campus.trading.domain.user.UserMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -31,6 +33,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -51,6 +54,9 @@ public class OrderService {
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
     private static final DateTimeFormatter ORDER_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final String ITEM_LOCK_PREFIX = "lock:item:";
+    private static final String VERIFY_FAIL_PREFIX = "order:verify_fail:";
+    private static final int MAX_VERIFY_FAILURES = 5;
+    private static final Duration VERIFY_LOCKOUT_TTL = Duration.ofMinutes(15);
     private static final int LOCK_MAX_ATTEMPTS = 3;
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -61,6 +67,7 @@ public class OrderService {
     private final PickupPointMapper pickupPointMapper;
     private final OutboxEventMapper outboxEventMapper;
     private final RedisLuaDistributedLock distributedLock;
+    private final StringRedisTemplate stateRedisTemplate;
     private final ItemCacheEvictor itemCacheEvictor;
     private final StorageService storageService;
     private final DfaSensitiveWordFilter sensitiveWordFilter;
@@ -75,6 +82,7 @@ public class OrderService {
             PickupPointMapper pickupPointMapper,
             OutboxEventMapper outboxEventMapper,
             RedisLuaDistributedLock distributedLock,
+            @Qualifier("stateRedisTemplate") StringRedisTemplate stateRedisTemplate,
             ItemCacheEvictor itemCacheEvictor,
             StorageService storageService,
             DfaSensitiveWordFilter sensitiveWordFilter,
@@ -88,6 +96,7 @@ public class OrderService {
         this.pickupPointMapper = pickupPointMapper;
         this.outboxEventMapper = outboxEventMapper;
         this.distributedLock = distributedLock;
+        this.stateRedisTemplate = stateRedisTemplate;
         this.itemCacheEvictor = itemCacheEvictor;
         this.storageService = storageService;
         this.sensitiveWordFilter = sensitiveWordFilter;
@@ -106,8 +115,9 @@ public class OrderService {
 
         String lockKey = ITEM_LOCK_PREFIX + command.itemId();
         String lockToken = acquireItemLock(lockKey, command.itemId());
+        OrderEntity created;
         try {
-            OrderEntity created = transactionTemplate.execute(status -> {
+            created = transactionTemplate.execute(status -> {
                 ItemEntity item = itemMapper.selectById(command.itemId());
                 if (item == null || item.getStatus() == ItemStatus.REMOVED) {
                     throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
@@ -152,10 +162,10 @@ public class OrderService {
                 itemCacheEvictor.evictItemAfterCommit(item.getId());
                 return order;
             });
-            return toDetailData(created, buyerId);
         } finally {
             releaseItemLock(lockKey, lockToken);
         }
+        return toDetailData(created, buyerId);
     }
 
     public OrderDetailData confirmOrder(Long sellerId, Long orderId, Long pickupPointId, String meetupTimeNote) {
@@ -223,6 +233,9 @@ public class OrderService {
     public OrderDetailData completeOrder(Long actorId, Long orderId, String verifyCode) {
         transactionTemplate.executeWithoutResult(status -> {
             OrderEntity order = requireOrder(orderId);
+            if (actorId == null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作该订单");
+            }
             boolean isBuyer = actorId.equals(order.getBuyerId());
             boolean isSeller = actorId.equals(order.getSellerId());
             if (!isBuyer && !isSeller) {
@@ -232,15 +245,19 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.CONFLICT, "仅待面交状态订单可确认完成");
             }
             if (isSeller) {
+                ensureVerifyNotLockedOut(orderId);
                 if (verifyCode == null || order.getVerifyCode() == null || !constantTimeEquals(verifyCode.trim(), order.getVerifyCode())) {
+                    recordVerifyFailure(orderId);
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "6位面交核销码不正确");
                 }
+                clearVerifyFailures(orderId);
             }
             int updated = orderMapper.completeMeetupOrder(orderId, LocalDateTime.now(APP_ZONE), order.getVersion());
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
-            itemMapper.consumeLockedStockOnComplete(order.getItemId(), order.getQuantity());
+            int stockUpdated = itemMapper.consumeLockedStockOnComplete(order.getItemId(), order.getQuantity());
+            requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "consumeLockedStockOnComplete");
             itemCacheEvictor.evictItemAfterCommit(order.getItemId());
         });
         return getOrderDetail(actorId, orderId);
@@ -285,7 +302,8 @@ public class OrderService {
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
-            itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+            int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+            requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "approveMeetupCancel");
             itemCacheEvictor.evictItemAfterCommit(order.getItemId());
         });
         return getOrderDetail(actorId, orderId);
@@ -325,7 +343,8 @@ public class OrderService {
             if (expectedStatus == OrderStatus.PENDING_CONFIRM) {
                 int updated = orderMapper.cancelExpiredPendingOrder(orderId, "卖家超时未接单，系统自动关闭", now);
                 if (updated == 1) {
-                    itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+                    int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+                    requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredPendingOrder");
                     userMapper.adjustCreditScore(order.getSellerId(), -1);
                     itemCacheEvictor.evictItemAfterCommit(order.getItemId());
                     return true;
@@ -335,7 +354,8 @@ public class OrderService {
             if (expectedStatus == OrderStatus.MEETUP_PENDING) {
                 int updated = orderMapper.cancelExpiredMeetupOrder(orderId, "超过7天面交保护期，系统自动关闭", now);
                 if (updated == 1) {
-                    itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+                    int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+                    requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredMeetupOrder");
                     itemCacheEvictor.evictItemAfterCommit(order.getItemId());
                     return true;
                 }
@@ -355,7 +375,11 @@ public class OrderService {
     public PageResult<OrderSummaryData> listOrders(Long actorId, String role, OrderStatus statusFilter, int page, int size) {
         int safePage = Math.max(1, page);
         int safeSize = Math.min(50, Math.max(1, size));
-        boolean asSeller = "SELLER".equalsIgnoreCase(role);
+        String normalizedRole = role != null ? role.trim().toUpperCase(Locale.ROOT) : "BUYER";
+        if (!"BUYER".equals(normalizedRole) && !"SELLER".equals(normalizedRole)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "无效的订单角色筛选参数");
+        }
+        boolean asSeller = "SELLER".equals(normalizedRole);
 
         LambdaQueryWrapper<OrderEntity> wrapper = new LambdaQueryWrapper<>();
         if (asSeller) {
@@ -428,8 +452,50 @@ public class OrderService {
         if (updated != 1) {
             throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
         }
-        itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+        int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+        requireItemStockMutation(stockUpdated, order.getId(), order.getItemId(), order.getQuantity(), "cancelPendingInternal");
         itemCacheEvictor.evictItemAfterCommit(order.getItemId());
+    }
+
+    private void requireItemStockMutation(int updated, Long orderId, Long itemId, int quantity, String action) {
+        if (updated != 1) {
+            log.error("Inventory invariant violation during {}: orderId={}, itemId={}, quantity={}, updated={}",
+                    action, orderId, itemId, quantity, updated);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "商品库存状态异常，操作已回滚");
+        }
+    }
+
+    private void ensureVerifyNotLockedOut(Long orderId) {
+        try {
+            String raw = stateRedisTemplate.opsForValue().get(VERIFY_FAIL_PREFIX + orderId);
+            if (raw != null && Long.parseLong(raw) >= MAX_VERIFY_FAILURES) {
+                throw new BusinessException(ErrorCode.RATE_LIMITED, "核销码连续错误次数过多，请 15 分钟后再试或由买家直接确认收货");
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("Failed to check verify-code lockout for order {}: {}", orderId, ex.getMessage());
+        }
+    }
+
+    private void recordVerifyFailure(Long orderId) {
+        try {
+            String key = VERIFY_FAIL_PREFIX + orderId;
+            Long count = stateRedisTemplate.opsForValue().increment(key);
+            if (count != null && count == 1L) {
+                stateRedisTemplate.expire(key, VERIFY_LOCKOUT_TTL);
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to record verify-code failure for order {}: {}", orderId, ex.getMessage());
+        }
+    }
+
+    private void clearVerifyFailures(Long orderId) {
+        try {
+            stateRedisTemplate.delete(VERIFY_FAIL_PREFIX + orderId);
+        } catch (Exception ex) {
+            log.warn("Failed to clear verify-code failure counter for order {}: {}", orderId, ex.getMessage());
+        }
     }
 
     private String acquireItemLock(String lockKey, Long itemId) {

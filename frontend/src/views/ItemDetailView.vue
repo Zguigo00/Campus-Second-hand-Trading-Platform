@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -13,7 +13,10 @@ import {
 import { createOrderApi, issueIdempotencyTokenApi } from '@/api/orders'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
 import { useAuthStore } from '@/stores/auth'
-import { shouldShowQuantityStepper } from './orderActions'
+import {
+  shouldRefreshIdempotencyTokenAfterOrderError,
+  shouldShowQuantityStepper
+} from './orderActions'
 
 const route = useRoute()
 const router = useRouter()
@@ -46,28 +49,36 @@ const pickupName = computed(
   () => reference.value.pickupPoints.find((p) => p.id === item.value?.pickupPointId)?.name || '校内自提点'
 )
 
+let detailLoadSeq = 0
+let bookingDialogSeq = 0
+
 async function loadDetail() {
   const id = Number(route.params.id)
-  if (!Number.isFinite(id) || id <= 0) {
+  if (!Number.isInteger(id) || id <= 0) {
     ElMessage.error('商品编号无效')
     router.replace({ name: 'home' })
     return
   }
+  const reqSeq = ++detailLoadSeq
   loading.value = true
   try {
     const [detail, refData] = await Promise.all([
       fetchItemDetailApi(id),
       fetchBootstrapReference().catch(() => ({ colleges: [], categories: [], pickupPoints: [] }))
     ])
+    if (reqSeq !== detailLoadSeq) return
     item.value = detail
     reference.value = refData
     activeImage.value = detail.imageUrls[0] || ''
   } catch (err: unknown) {
+    if (reqSeq !== detailLoadSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '商品不存在或已下架')
     router.replace({ name: 'home' })
   } finally {
-    loading.value = false
+    if (reqSeq === detailLoadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -94,6 +105,7 @@ async function openBookingDialog() {
     router.push({ name: 'login', query: { redirect: route.fullPath } })
     return
   }
+  const seq = ++bookingDialogSeq
   orderQuantity.value = 1
   orderPickupPointId.value = item.value.pickupPointId
   orderMeetupNote.value = ''
@@ -102,24 +114,35 @@ async function openBookingDialog() {
   preparingOrder.value = true
   try {
     const res = await issueIdempotencyTokenApi()
+    if (seq !== bookingDialogSeq || !orderDialogVisible.value) return
     idempotencyKey.value = res.token
   } catch (err: unknown) {
+    if (seq !== bookingDialogSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '获取防重提交令牌失败，请稍后重试')
     orderDialogVisible.value = false
   } finally {
-    preparingOrder.value = false
+    if (seq === bookingDialogSeq) {
+      preparingOrder.value = false
+    }
   }
 }
 
+function handleBookingDialogClosed() {
+  bookingDialogSeq++
+  idempotencyKey.value = ''
+  preparingOrder.value = false
+}
+
 async function handleSubmitOrder() {
-  if (!item.value || !idempotencyKey.value) return
+  if (!item.value || !idempotencyKey.value || submittingOrder.value) return
+  const safeQuantity = Math.max(1, Math.min(item.value.stock, 99, Number(orderQuantity.value) || 1))
   submittingOrder.value = true
   try {
     const created = await createOrderApi(
       {
         itemId: item.value.id,
-        quantity: orderQuantity.value,
+        quantity: safeQuantity,
         pickupPointId: orderPickupPointId.value,
         meetupTimeNote: orderMeetupNote.value.trim() || null
       },
@@ -129,20 +152,51 @@ async function handleSubmitOrder() {
     ElMessage.success('预订锁单成功！等待卖家确认面交')
     router.push({ name: 'order-detail', params: { id: created.id } })
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    const axiosErr = err as { response?: { status?: number; data?: { code?: number; message?: string } } }
+    const httpStatus = axiosErr?.response?.status
+    const apiCode = axiosErr?.response?.data?.code
+    const strategy = shouldRefreshIdempotencyTokenAfterOrderError(httpStatus, apiCode)
+
+    if (strategy === 'UNKNOWN_OUTCOME') {
+      orderDialogVisible.value = false
+      ElMessage.warning('网络响应超时，订单可能已提交成功，请先前往「我的订单」核实，避免重复预订')
+      return
+    }
+
+    const msg = axiosErr?.response?.data?.message
     ElMessage.error(msg || '预订失败，商品可能已被抢先预订')
     await loadDetail()
-    try {
-      const refreshed = await issueIdempotencyTokenApi()
-      idempotencyKey.value = refreshed.token
-    } catch {
+
+    if (!item.value || item.value.status !== 'ON_SALE' || item.value.stock <= 0) {
       orderDialogVisible.value = false
+      return
+    }
+    orderQuantity.value = Math.min(safeQuantity, item.value.stock)
+
+    if (strategy === 'REFRESH' && orderDialogVisible.value) {
+      const seq = ++bookingDialogSeq
+      idempotencyKey.value = ''
+      try {
+        const refreshed = await issueIdempotencyTokenApi()
+        if (seq === bookingDialogSeq && orderDialogVisible.value) {
+          idempotencyKey.value = refreshed.token
+        }
+      } catch {
+        orderDialogVisible.value = false
+      }
     }
   } finally {
     submittingOrder.value = false
   }
 }
 
+watch(
+  () => route.params.id,
+  () => {
+    orderDialogVisible.value = false
+    loadDetail()
+  }
+)
 onMounted(loadDetail)
 </script>
 
@@ -231,7 +285,13 @@ onMounted(loadDetail)
       <p class="desc-text">{{ item.description }}</p>
     </el-card>
 
-    <el-dialog v-model="orderDialogVisible" title="确认预订锁单（无在线支付）" width="460px">
+    <el-dialog
+      v-model="orderDialogVisible"
+      title="确认预订锁单（无在线支付）"
+      width="460px"
+      :close-on-click-modal="!submittingOrder"
+      @closed="handleBookingDialogClosed"
+    >
       <div v-if="item" v-loading="preparingOrder">
         <el-alert
           type="info"
@@ -245,7 +305,7 @@ onMounted(loadDetail)
             <strong>{{ item.title }}</strong>（单价 ¥{{ item.price }}）
           </el-form-item>
           <el-form-item v-if="showQuantityStepper" label="预订数量">
-            <el-input-number v-model="orderQuantity" :min="1" :max="item.stock" />
+            <el-input-number v-model="orderQuantity" :min="1" :max="Math.min(item.stock, 99)" />
           </el-form-item>
           <el-form-item label="约定校内自提点">
             <el-select v-model="orderPickupPointId" style="width: 100%">
@@ -263,14 +323,14 @@ onMounted(loadDetail)
         </el-form>
       </div>
       <template #footer>
-        <el-button @click="orderDialogVisible = false">取消</el-button>
+        <el-button :disabled="submittingOrder" @click="orderDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
           :loading="submittingOrder"
           :disabled="preparingOrder || !idempotencyKey"
           @click="handleSubmitOrder"
         >
-          确认锁单（¥{{ item ? (Number(item.price) * orderQuantity).toFixed(2) : '0.00' }}）
+          确认锁单（¥{{ item ? (Number(item.price) * (Number(orderQuantity) || 0)).toFixed(2) : '0.00' }}）
         </el-button>
       </template>
     </el-dialog>

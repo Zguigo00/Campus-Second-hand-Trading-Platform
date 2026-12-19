@@ -47,27 +47,34 @@ const activeStep = computed(() => {
   return 1
 })
 
+let orderLoadSeq = 0
+
 async function loadOrder() {
   const id = Number(route.params.id)
-  if (!Number.isFinite(id) || id <= 0) {
+  if (!Number.isInteger(id) || id <= 0) {
     ElMessage.error('订单编号无效')
     router.replace({ name: 'orders' })
     return
   }
+  const reqSeq = ++orderLoadSeq
   loading.value = true
   try {
     const [detail, refData] = await Promise.all([
       fetchOrderDetailApi(id),
       fetchBootstrapReference().catch(() => ({ colleges: [], categories: [], pickupPoints: [] }))
     ])
+    if (reqSeq !== orderLoadSeq) return
     order.value = detail
     pickupPoints.value = refData.pickupPoints
   } catch (err: unknown) {
+    if (reqSeq !== orderLoadSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '无法查看该订单')
     router.replace({ name: 'orders' })
   } finally {
-    loading.value = false
+    if (reqSeq === orderLoadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -196,12 +203,19 @@ async function handleRequestMutualCancel() {
 
 async function handleApproveMutualCancel() {
   if (!order.value) return
-  submitting.value = true
   try {
+    await ElMessageBox.confirm(
+      '同意取消后订单将立即关闭并回补商品库存，且操作不可撤销，是否确认？',
+      '确认同意协商取消',
+      { confirmButtonText: '同意取消', cancelButtonText: '返回', type: 'warning' }
+    )
+    submitting.value = true
     order.value = await approveCancelOrderApi(order.value.id)
     ElMessage.success('已同意取消，商品库存已恢复')
   } catch (err: unknown) {
-    showApiError(err, '操作失败')
+    if (err !== 'cancel' && err !== 'close') {
+      await showApiError(err, '操作失败')
+    }
   } finally {
     submitting.value = false
   }
@@ -214,18 +228,29 @@ async function handleRejectMutualCancel() {
     order.value = await rejectCancelOrderApi(order.value.id)
     ElMessage.info('已拒绝取消申请，订单保持待面交状态')
   } catch (err: unknown) {
-    showApiError(err, '操作失败')
+    await showApiError(err, '操作失败')
   } finally {
     submitting.value = false
   }
 }
 
-function showApiError(err: unknown, fallback: string) {
-  const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+async function showApiError(err: unknown, fallback: string) {
+  const axiosErr = err as { response?: { status?: number; data?: { message?: string } } }
+  const msg = axiosErr?.response?.data?.message
   ElMessage.error(msg || fallback)
+  if (axiosErr?.response?.status === 409) {
+    await loadOrder()
+  }
 }
 
-watch(() => route.params.id, loadOrder)
+watch(
+  () => route.params.id,
+  () => {
+    sellerVerifyCodeInput.value = ''
+    confirmDialogVisible.value = false
+    loadOrder()
+  }
+)
 onMounted(loadOrder)
 </script>
 

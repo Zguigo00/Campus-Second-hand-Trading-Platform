@@ -13,6 +13,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
@@ -47,10 +48,14 @@ public class GlobalExceptionHandler {
                 .body(Result.fail(ErrorCode.VALIDATION_ERROR, message));
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class})
+    @ExceptionHandler({
+            HttpMessageNotReadableException.class,
+            MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class
+    })
     public ResponseEntity<Result<Void>> handleBadRequest(Exception ex) {
         return ResponseEntity.status(ErrorCode.BAD_REQUEST.getHttpStatus())
-                .body(Result.fail(ErrorCode.BAD_REQUEST, "Malformed request payload or missing parameter"));
+                .body(Result.fail(ErrorCode.BAD_REQUEST, "Malformed request payload or invalid parameter"));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

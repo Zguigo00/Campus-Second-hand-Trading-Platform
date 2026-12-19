@@ -142,6 +142,8 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
     @Update("""
             UPDATE orders
             SET status = 'CANCELLED',
+                cancel_requested_by = NULL,
+                cancel_requested_at = NULL,
                 cancel_reason = #{cancelReason},
                 cancelled_at = #{now},
                 version = version + 1
@@ -157,10 +159,15 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
 
     @Select("""
             SELECT * FROM orders
-            WHERE (status = 'PENDING_CONFIRM' AND confirm_expire_at <= #{now})
-               OR (status = 'MEETUP_PENDING' AND meetup_expire_at <= #{now})
+            WHERE id > #{afterId}
+              AND ((status = 'PENDING_CONFIRM' AND confirm_expire_at <= #{now})
+                OR (status = 'MEETUP_PENDING' AND meetup_expire_at <= #{now}))
             ORDER BY id ASC
             LIMIT #{limit}
             """)
-    List<OrderEntity> findExpiredOrders(@Param("now") LocalDateTime now, @Param("limit") int limit);
+    List<OrderEntity> findExpiredOrders(
+            @Param("afterId") Long afterId,
+            @Param("now") LocalDateTime now,
+            @Param("limit") int limit
+    );
 }

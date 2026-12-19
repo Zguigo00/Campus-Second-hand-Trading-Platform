@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface OutboxEventMapper extends BaseMapper<OutboxEventEntity> {
@@ -12,10 +13,11 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEventEntity> {
     @Select("""
             SELECT * FROM outbox_events
             WHERE status = 'PENDING'
-            ORDER BY id ASC
+              AND (retry_count = 0 OR updated_at <= DATE_SUB(#{now}, INTERVAL LEAST(300, POW(2, retry_count) * 5) SECOND))
+            ORDER BY execute_at ASC, id ASC
             LIMIT #{limit}
             """)
-    List<OutboxEventEntity> findPendingBatch(@Param("limit") int limit);
+    List<OutboxEventEntity> findPendingBatch(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
     @Update("""
             UPDATE outbox_events

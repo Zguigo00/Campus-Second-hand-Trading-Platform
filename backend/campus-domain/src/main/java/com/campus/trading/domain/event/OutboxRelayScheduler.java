@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Component
@@ -28,7 +29,7 @@ public class OutboxRelayScheduler {
 
     @Scheduled(fixedDelayString = "${app.order.outbox-poll-interval-ms:5000}")
     public void relayPendingEvents() {
-        List<OutboxEventEntity> pending = outboxEventMapper.findPendingBatch(BATCH_SIZE);
+        List<OutboxEventEntity> pending = outboxEventMapper.findPendingBatch(LocalDateTime.now(OrderService.APP_ZONE), BATCH_SIZE);
         if (pending.isEmpty()) {
             return;
         }
@@ -43,8 +44,14 @@ public class OutboxRelayScheduler {
                 );
                 outboxEventMapper.markSent(event.getId());
             } catch (Exception ex) {
-                log.warn("Failed to relay outbox event {} ({}:{}): {}",
-                        event.getId(), event.getEventType(), event.getAggregateId(), ex.getMessage());
+                int nextAttempt = (event.getRetryCount() != null ? event.getRetryCount() : 0) + 1;
+                if (nextAttempt >= MAX_RETRIES) {
+                    log.error("Outbox event {} ({}:{}) exhausted {} retries and moved to FAILED: {}",
+                            event.getId(), event.getEventType(), event.getAggregateId(), MAX_RETRIES, ex.getMessage());
+                } else {
+                    log.warn("Failed to relay outbox event {} ({}:{}, attempt {}/{}): {}",
+                            event.getId(), event.getEventType(), event.getAggregateId(), nextAttempt, MAX_RETRIES, ex.getMessage());
+                }
                 outboxEventMapper.markRetryOrFailed(event.getId(), MAX_RETRIES, truncate(ex.getMessage(), 240));
             }
         }

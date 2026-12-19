@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { getAvailableOrderActions, shouldShowQuantityStepper } from '../orderActions'
+import {
+  formatDateTime,
+  getAvailableOrderActions,
+  shouldRefreshIdempotencyTokenAfterOrderError,
+  shouldShowQuantityStepper
+} from '../orderActions'
 
 describe('orderActions view helpers', () => {
   it('hides quantity stepper for scarce single-stock items and shows it for multi-stock items', () => {
@@ -46,5 +51,18 @@ describe('orderActions view helpers', () => {
     )
     expect(requesterView.canRespondToCancelRequest).toBe(false)
     expect(requesterView.waitingForCounterpartyCancelApproval).toBe(true)
+  })
+
+  it('parses offset-less backend LocalDateTime strictly as Asia/Shanghai and chooses safe idempotency retry strategy', () => {
+    const formatted = formatDateTime('2026-12-19T16:30:05')
+    expect(formatted).toContain('2026')
+    expect(formatted).toContain('16:30:05')
+
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(undefined, undefined)).toBe('UNKNOWN_OUTCOME')
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(502, undefined)).toBe('UNKNOWN_OUTCOME')
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(429, 42900)).toBe('KEEP')
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(400, 40001)).toBe('KEEP')
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(409, 40902)).toBe('REFRESH')
+    expect(shouldRefreshIdempotencyTokenAfterOrderError(400, 40000)).toBe('REFRESH')
   })
 })

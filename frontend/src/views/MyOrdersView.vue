@@ -20,8 +20,10 @@ const page = ref(1)
 const size = ref(10)
 const total = ref(0)
 const orders = ref<OrderSummary[]>([])
+let loadSeq = 0
 
 async function loadOrders() {
+  const reqSeq = ++loadSeq
   loading.value = true
   try {
     const res = await listMyOrdersApi({
@@ -30,13 +32,17 @@ async function loadOrders() {
       page: page.value,
       size: size.value
     })
+    if (reqSeq !== loadSeq) return
     orders.value = res.records
     total.value = res.total
   } catch (err: unknown) {
+    if (reqSeq !== loadSeq) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '加载订单列表失败')
   } finally {
-    loading.value = false
+    if (reqSeq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 

@@ -75,7 +75,7 @@ public class OrderController {
         return Result.ok(orderService.listOrders(principal.userId(), role, status, page, size));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<OrderDetailData> getOrderDetail(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id
@@ -83,7 +83,7 @@ public class OrderController {
         return Result.ok(orderService.getOrderDetail(principal.userId(), id));
     }
 
-    @PostMapping("/{id}/confirm")
+    @PostMapping("/{id:\\d+}/confirm")
     public Result<OrderDetailData> confirmOrder(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id,
@@ -94,7 +94,7 @@ public class OrderController {
         return Result.ok(orderService.confirmOrder(principal.userId(), id, pickupPointId, meetupTimeNote));
     }
 
-    @PostMapping("/{id}/cancel")
+    @PostMapping("/{id:\\d+}/cancel")
     public Result<OrderDetailData> cancelPendingOrder(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id,
@@ -104,7 +104,7 @@ public class OrderController {
         return Result.ok(orderService.cancelPendingByBuyer(principal.userId(), id, reason));
     }
 
-    @PostMapping("/{id}/reject")
+    @PostMapping("/{id:\\d+}/reject")
     public Result<OrderDetailData> rejectPendingOrder(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id,
@@ -114,7 +114,8 @@ public class OrderController {
         return Result.ok(orderService.rejectPendingBySeller(principal.userId(), id, reason));
     }
 
-    @PostMapping("/{id}/complete")
+    @PostMapping("/{id:\\d+}/complete")
+    @RateLimit(prefix = "order:complete", keyType = RateLimitKeyType.USER, windowSeconds = 60, maxRequests = 5)
     public Result<OrderDetailData> completeOrder(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id,
@@ -124,7 +125,7 @@ public class OrderController {
         return Result.ok(orderService.completeOrder(principal.userId(), id, verifyCode));
     }
 
-    @PostMapping("/{id}/cancel-request")
+    @PostMapping("/{id:\\d+}/cancel-request")
     public Result<OrderDetailData> requestMeetupCancel(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id,
@@ -133,7 +134,7 @@ public class OrderController {
         return Result.ok(orderService.requestMeetupCancel(principal.userId(), id, request.reason()));
     }
 
-    @PostMapping("/{id}/cancel-approve")
+    @PostMapping("/{id:\\d+}/cancel-approve")
     public Result<OrderDetailData> approveMeetupCancel(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id
@@ -141,7 +142,7 @@ public class OrderController {
         return Result.ok(orderService.approveMeetupCancel(principal.userId(), id));
     }
 
-    @PostMapping("/{id}/cancel-reject")
+    @PostMapping("/{id:\\d+}/cancel-reject")
     public Result<OrderDetailData> rejectMeetupCancel(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable("id") Long id
