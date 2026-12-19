@@ -55,6 +55,9 @@ const replyTarget = ref<ItemComment | null>(null)
 
 const isOwner = computed(() => Boolean(auth.user && item.value && auth.user.id === item.value.sellerId))
 const canBook = computed(() => Boolean(item.value && item.value.status === 'ON_SALE' && item.value.stock > 0))
+const canComment = computed(() =>
+  Boolean(item.value && (item.value.status === 'ON_SALE' || item.value.status === 'LOCKED'))
+)
 const showQuantityStepper = computed(() => shouldShowQuantityStepper(item.value?.stock ?? 0))
 
 const collegeName = computed(
@@ -248,7 +251,7 @@ async function handleContactSeller() {
 }
 
 async function handleSubmitComment() {
-  if (!item.value || submittingComment.value) return
+  if (!item.value || submittingComment.value || !canComment.value) return
   if (!auth.isAuthenticated) {
     router.push({ name: 'login', query: { redirect: route.fullPath } })
     return
@@ -258,17 +261,20 @@ async function handleSubmitComment() {
     ElMessage.warning('请输入留言内容')
     return
   }
+  const targetItemId = item.value.id
+  const targetParentId = replyTarget.value?.id ?? null
   submittingComment.value = true
   try {
-    await createItemCommentApi(item.value.id, {
-      parentId: replyTarget.value?.id ?? null,
+    await createItemCommentApi(targetItemId, {
+      parentId: targetParentId,
       content
     })
+    if (item.value?.id !== targetItemId) return
     commentDraft.value = ''
     replyTarget.value = null
     ElMessage.success('留言发布成功')
     commentPage.value = 1
-    await loadComments(item.value.id)
+    await loadComments(targetItemId)
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '留言发送失败')
@@ -279,10 +285,12 @@ async function handleSubmitComment() {
 
 async function handleDeleteComment(commentId: number) {
   if (!item.value) return
+  const targetItemId = item.value.id
   try {
     await deleteItemCommentApi(commentId)
+    if (item.value?.id !== targetItemId) return
     ElMessage.success('留言已删除')
-    await loadComments(item.value.id)
+    await loadComments(targetItemId)
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '删除留言失败')
@@ -290,14 +298,17 @@ async function handleDeleteComment(commentId: number) {
 }
 
 function canDeleteComment(c: ItemComment): boolean {
-  if (!auth.user || !item.value) return false
-  return auth.user.id === c.userId || auth.user.id === item.value.sellerId || auth.isAdmin
+  if (!auth.user) return false
+  return auth.user.id === c.userId || auth.isAdmin
 }
 
 watch(
   () => route.params.id,
   () => {
     orderDialogVisible.value = false
+    commentLoadSeq++
+    comments.value = []
+    commentTotal.value = 0
     commentPage.value = 1
     replyTarget.value = null
     commentDraft.value = ''
@@ -406,7 +417,7 @@ onMounted(loadDetail)
         <span class="muted">支持一级提问与二级回复，所有同学可见</span>
       </div>
 
-      <div class="comment-editor">
+      <div v-if="canComment" class="comment-editor">
         <div v-if="replyTarget" class="reply-banner">
           <span>正在回复 <strong>{{ replyTarget.userNickname }}</strong>：{{ replyTarget.content.slice(0, 40) }}</span>
           <el-button text size="small" @click="replyTarget = null">取消回复</el-button>
@@ -425,6 +436,7 @@ onMounted(loadDetail)
           </el-button>
         </div>
       </div>
+      <el-alert v-else type="info" :closable="false" title="当前商品已下架或售出，暂不可新增留言" class="mb-12" />
 
       <div v-loading="loadingComments" class="comment-list">
         <el-empty v-if="!loadingComments && comments.length === 0" description="暂无公开留言，来提第一个问题吧" :image-size="60" />
@@ -435,7 +447,7 @@ onMounted(loadDetail)
             <el-tag v-if="c.isSeller" size="small" type="success" effect="plain">卖家</el-tag>
             <span class="comment-time">{{ formatDateTime(c.createdAt) }}</span>
             <div class="comment-ops">
-              <el-button v-if="auth.isAuthenticated" text size="small" @click="replyTarget = c">回复</el-button>
+              <el-button v-if="auth.isAuthenticated && canComment" text size="small" @click="replyTarget = c">回复</el-button>
               <el-button v-if="canDeleteComment(c)" text type="danger" size="small" @click="handleDeleteComment(c.id)">删除</el-button>
             </div>
           </div>
@@ -449,7 +461,7 @@ onMounted(loadDetail)
                 <span v-if="r.replyToNickname" class="muted">回复 {{ r.replyToNickname }}</span>
                 <span class="comment-time">{{ formatDateTime(r.createdAt) }}</span>
                 <div class="comment-ops">
-                  <el-button v-if="auth.isAuthenticated" text size="small" @click="replyTarget = r">回复</el-button>
+                  <el-button v-if="auth.isAuthenticated && canComment" text size="small" @click="replyTarget = r">回复</el-button>
                   <el-button v-if="canDeleteComment(r)" text type="danger" size="small" @click="handleDeleteComment(r.id)">删除</el-button>
                 </div>
               </div>

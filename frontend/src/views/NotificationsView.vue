@@ -119,7 +119,7 @@ onUnmounted(() => {
         <el-button
           size="small"
           plain
-          :disabled="realtime.unreadNotificationCount === 0"
+          :disabled="realtime.unreadNotificationCount === 0 && !notifications.some((n) => !n.read)"
           @click="handleMarkAllRead"
         >
           全部标为已读

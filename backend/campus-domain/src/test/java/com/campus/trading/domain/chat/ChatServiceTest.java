@@ -1,5 +1,6 @@
 package com.campus.trading.domain.chat;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campus.trading.common.api.ErrorCode;
 import com.campus.trading.common.exception.BusinessException;
 import com.campus.trading.common.sensitive.DfaSensitiveWordFilter;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -119,7 +121,54 @@ class ChatServiceTest {
 
         verify(sessionMapper).touchLastMessageAt(eq(77L), any());
         verify(realtimeMessageGateway).pushChatMessage(eq(10L), eq(sent));
+        verify(realtimeMessageGateway).pushChatMessage(eq(20L), eq(sent));
         verify(realtimeMessageGateway, never()).pushChatMessage(eq(999L), any());
+    }
+
+    @Test
+    void openSessionRecoversFromConcurrentDuplicateKeyWithoutNpe() {
+        ItemEntity item = item(100L, 10L);
+        when(itemMapper.selectById(100L)).thenReturn(item);
+
+        ChatSessionEntity existing = new ChatSessionEntity();
+        existing.setId(88L);
+        existing.setItemId(100L);
+        existing.setBuyerId(20L);
+        existing.setSellerId(10L);
+
+        when(sessionMapper.selectOne(any())).thenReturn(null, existing);
+        when(sessionMapper.insert(any(ChatSessionEntity.class)))
+                .thenThrow(new DuplicateKeyException("uk_chat_item_buyer_seller"));
+
+        ChatSessionData result = chatService.openOrGetSession(20L, 100L);
+        assertThat(result.id()).isEqualTo(88L);
+        assertThat(result.counterpartyId()).isEqualTo(10L);
+    }
+
+    @Test
+    void listSessionsBatchesLatestMessagesWithoutNPlusOneQueries() {
+        ChatSessionEntity s1 = new ChatSessionEntity();
+        s1.setId(1L);
+        s1.setItemId(100L);
+        s1.setBuyerId(20L);
+        s1.setSellerId(10L);
+
+        Page<ChatSessionEntity> page = new Page<>(1, 100, 1);
+        page.setRecords(List.of(s1));
+        when(sessionMapper.selectPage(any(), any())).thenReturn(page);
+        when(itemMapper.selectByIds(any())).thenReturn(List.of(item(100L, 10L)));
+        when(messageMapper.countUnreadGroupedBySession(20L)).thenReturn(List.of());
+
+        ChatMessageEntity latest = new ChatMessageEntity();
+        latest.setId(99L);
+        latest.setSessionId(1L);
+        latest.setContent("最新消息预览");
+        when(messageMapper.findLatestBySessionIds(any())).thenReturn(List.of(latest));
+
+        List<ChatSessionData> list = chatService.listSessions(20L);
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).lastMessagePreview()).isEqualTo("最新消息预览");
+        verify(messageMapper, never()).findLatestBySession(any());
     }
 
     private ItemEntity item(Long id, Long sellerId) {

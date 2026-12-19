@@ -28,13 +28,17 @@ const unsubscribeNotif = realtime.onNotification((item) => {
 })
 
 watch(
-  () => auth.isAuthenticated,
-  (loggedIn) => {
-    if (loggedIn) {
-      realtime.connect()
-    } else {
+  () => [auth.isAuthenticated, auth.user?.id] as const,
+  ([loggedIn, userId]) => {
+    if (!loggedIn) {
       realtime.disconnect()
+      return
     }
+    if (!userId) {
+      void auth.loadProfile()
+      return
+    }
+    realtime.connect()
   },
   { immediate: true }
 )

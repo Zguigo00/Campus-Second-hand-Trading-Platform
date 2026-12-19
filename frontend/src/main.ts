@@ -6,6 +6,7 @@ import App from './App.vue'
 import router from './router'
 import { registerAuthClearedHandler } from './api/http'
 import { useAuthStore } from './stores/auth'
+import { useRealtimeStore } from './stores/realtime'
 import './style.css'
 
 const app = createApp(App)
@@ -16,6 +17,8 @@ app.use(ElementPlus)
 
 registerAuthClearedHandler(() => {
   const auth = useAuthStore(pinia)
+  const realtime = useRealtimeStore(pinia)
+  realtime.disconnect()
   auth.clearLocalSession()
   if (router.currentRoute.value.meta.requiresAuth) {
     router.push({ name: 'login', query: { redirect: router.currentRoute.value.fullPath } })

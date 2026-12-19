@@ -29,6 +29,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -164,7 +166,7 @@ public class OrderService {
                 orderMapper.insert(order);
 
                 insertOutboxEvent(OutboxEventType.ORDER_CONFIRM_TIMEOUT, order.getId(), OrderStatus.PENDING_CONFIRM, confirmExpireAt);
-                notificationService.notifyUser(
+                notifyAfterCommitSafely(
                         item.getSellerId(),
                         NotificationType.ORDER_CREATED,
                         "您有新的商品预订订单",
@@ -215,7 +217,7 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
             insertOutboxEvent(OutboxEventType.ORDER_MEETUP_TIMEOUT, orderId, OrderStatus.MEETUP_PENDING, meetupExpireAt);
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     order.getBuyerId(),
                     NotificationType.ORDER_CONFIRMED,
                     "卖家已确认接单",
@@ -235,7 +237,7 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "仅买家可取消该预订");
             }
             cancelPendingInternal(order, sanitizedReason != null ? sanitizedReason : "买家主动取消");
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     order.getSellerId(),
                     NotificationType.ORDER_CANCELLED,
                     "买家已取消预订订单",
@@ -255,7 +257,7 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "仅卖家可拒绝接单");
             }
             cancelPendingInternal(order, sanitizedReason != null ? sanitizedReason : "卖家拒绝接单");
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     order.getBuyerId(),
                     NotificationType.ORDER_CANCELLED,
                     "卖家已拒绝接单",
@@ -296,7 +298,7 @@ public class OrderService {
             int stockUpdated = itemMapper.consumeLockedStockOnComplete(order.getItemId(), order.getQuantity());
             requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "consumeLockedStockOnComplete");
             Long counterpartyId = isBuyer ? order.getSellerId() : order.getBuyerId();
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     counterpartyId,
                     NotificationType.ORDER_COMPLETED,
                     "面交订单已完成",
@@ -328,7 +330,7 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
             Long counterpartyId = actorId.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     counterpartyId,
                     NotificationType.ORDER_CANCEL_REQUESTED,
                     "对方发起了协商取消申请",
@@ -359,7 +361,7 @@ public class OrderService {
             }
             int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
             requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "approveMeetupCancel");
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     order.getCancelRequestedBy(),
                     NotificationType.ORDER_CANCELLED,
                     "对方已同意协商取消",
@@ -389,7 +391,7 @@ public class OrderService {
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
-            notificationService.notifyUser(
+            notifyAfterCommitSafely(
                     order.getCancelRequestedBy(),
                     NotificationType.SYSTEM,
                     "协商取消申请已被拒绝",
@@ -417,7 +419,7 @@ public class OrderService {
                     int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
                     requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredPendingOrder");
                     userMapper.adjustCreditScore(order.getSellerId(), -1);
-                    notificationService.notifyUser(
+                    notifyAfterCommitSafely(
                             order.getBuyerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单因卖家超时未接单已关闭",
@@ -425,7 +427,7 @@ public class OrderService {
                             "ORDER",
                             orderId
                     );
-                    notificationService.notifyUser(
+                    notifyAfterCommitSafely(
                             order.getSellerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单超时未接单已自动关闭（信用分 -1）",
@@ -443,7 +445,7 @@ public class OrderService {
                 if (updated == 1) {
                     int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
                     requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredMeetupOrder");
-                    notificationService.notifyUser(
+                    notifyAfterCommitSafely(
                             order.getBuyerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单超过7天面交保护期已关闭",
@@ -451,7 +453,7 @@ public class OrderService {
                             "ORDER",
                             orderId
                     );
-                    notificationService.notifyUser(
+                    notifyAfterCommitSafely(
                             order.getSellerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单超过7天面交保护期已关闭",
@@ -767,5 +769,33 @@ public class OrderService {
             map.put(idExtractor.apply(item), item);
         }
         return map;
+    }
+
+    private void notifyAfterCommitSafely(
+            Long userId,
+            NotificationType type,
+            String title,
+            String content,
+            String refType,
+            Long refId
+    ) {
+        Runnable send = () -> {
+            try {
+                notificationService.notifyUser(userId, type, title, content, refType, refId);
+            } catch (Exception ex) {
+                log.warn("Non-fatal notification failure for user {} type {} refId {}: {}",
+                        userId, type, refId, ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
+        }
     }
 }

@@ -37,13 +37,13 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
             return message;
         }
         StompCommand cmd = accessor.getCommand();
-        if (cmd == StompCommand.CONNECT) {
+        if (cmd == StompCommand.CONNECT || cmd == StompCommand.STOMP) {
             String authHeader = accessor.getFirstNativeHeader("Authorization");
             if (authHeader == null) {
                 authHeader = accessor.getFirstNativeHeader("authorization");
             }
             if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-                throw new MessageDeliveryException("Missing Bearer token on STOMP CONNECT");
+                throw new MessageDeliveryException(message, "Missing Bearer token on STOMP CONNECT");
             }
             String token = authHeader.substring(7).trim();
             JwtTokenProvider.ParsedJwt parsed;
@@ -53,23 +53,35 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
                 throw new MessageDeliveryException(message, "Invalid or expired JWT on STOMP CONNECT", ex);
             }
             if (!authService.isAccessTokenValid(parsed.userId(), parsed.issuedAt())) {
-                throw new MessageDeliveryException("Revoked JWT on STOMP CONNECT");
+                throw new MessageDeliveryException(message, "Revoked JWT on STOMP CONNECT");
             }
-            accessor.setUser(new StompUserPrincipal(parsed.userId(), UserRole.valueOf(parsed.role())));
+            UserRole role;
+            try {
+                if (parsed.role() == null) {
+                    throw new IllegalArgumentException("Missing role claim");
+                }
+                role = UserRole.valueOf(parsed.role());
+            } catch (IllegalArgumentException ex) {
+                throw new MessageDeliveryException(message, "Invalid JWT role on STOMP CONNECT", ex);
+            }
+            accessor.setUser(new StompUserPrincipal(parsed.userId(), role, parsed.issuedAt()));
             return message;
         }
         if (cmd == StompCommand.SUBSCRIBE) {
-            if (accessor.getUser() == null) {
-                throw new MessageDeliveryException("Unauthenticated STOMP SUBSCRIBE");
+            if (!(accessor.getUser() instanceof StompUserPrincipal principal)) {
+                throw new MessageDeliveryException(message, "Unauthenticated STOMP SUBSCRIBE");
+            }
+            if (!authService.isAccessTokenValid(principal.userId(), principal.issuedAt())) {
+                throw new MessageDeliveryException(message, "Revoked JWT on STOMP SUBSCRIBE");
             }
             String destination = accessor.getDestination();
             if (destination == null || !ALLOWED_SUBSCRIBE_DESTINATIONS.contains(destination)) {
-                throw new MessageDeliveryException("Forbidden STOMP destination: " + destination);
+                throw new MessageDeliveryException(message, "Forbidden STOMP destination: " + destination);
             }
             return message;
         }
-        if (cmd == StompCommand.SEND && accessor.getUser() == null) {
-            throw new MessageDeliveryException("Unauthenticated STOMP SEND");
+        if (cmd == StompCommand.SEND) {
+            throw new MessageDeliveryException(message, "Direct client STOMP SEND is forbidden; use REST APIs");
         }
         return message;
     }

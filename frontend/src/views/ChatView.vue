@@ -82,6 +82,7 @@ async function loadSessions(preferredSessionId?: number | null) {
 async function selectSession(sessionId: number) {
   activeSessionId.value = sessionId
   realtime.setActiveChatSession(sessionId)
+  messages.value = []
   if (Number(route.query.sessionId) !== sessionId) {
     router.replace({ name: 'chat', query: { sessionId: String(sessionId) } })
   }
@@ -113,16 +114,19 @@ async function selectSession(sessionId: number) {
 }
 
 async function handleSend() {
-  if (!activeSessionId.value || sending.value) return
+  const targetSessionId = activeSessionId.value
+  if (!targetSessionId || sending.value) return
   const content = draftContent.value.trim()
   if (!content) return
   sending.value = true
   try {
-    const sent = await sendChatMessageApi(activeSessionId.value, content)
-    draftContent.value = ''
-    appendMessageDeduplicated(sent)
+    const sent = await sendChatMessageApi(targetSessionId, content)
     updateSessionSummary(sent, false)
-    await scrollToBottom()
+    if (activeSessionId.value === targetSessionId) {
+      draftContent.value = ''
+      appendMessageDeduplicated(sent)
+      await scrollToBottom()
+    }
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '发送失败')
@@ -162,7 +166,9 @@ function handleIncomingChatMessage(msg: ChatMessage) {
     updateSessionSummary(msg, false)
     void scrollToBottom()
     if (!isMine) {
-      void markChatSessionReadApi(msg.sessionId).then(() => realtime.refreshUnreadCounts())
+      void markChatSessionReadApi(msg.sessionId)
+        .then(() => realtime.refreshUnreadCounts())
+        .catch(() => {})
     }
   } else {
     updateSessionSummary(msg, !isMine)

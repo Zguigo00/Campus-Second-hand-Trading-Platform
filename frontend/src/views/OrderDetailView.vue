@@ -41,12 +41,13 @@ const confirmMeetupNote = ref('')
 const sellerVerifyCodeInput = ref('')
 const reviews = ref<OrderReview[]>([])
 const loadingReviews = ref(false)
+const reviewsLoadError = ref(false)
 const submittingReview = ref(false)
 const reviewRating = ref(5)
 const reviewComment = ref('')
 
 const canReview = computed(() =>
-  order.value
+  order.value && !loadingReviews.value && !reviewsLoadError.value
     ? canSubmitOrderReview(
         order.value.status,
         reviews.value,
@@ -269,12 +270,14 @@ async function handleRejectMutualCancel() {
 async function loadReviews(orderId: number) {
   const seq = ++reviewLoadSeq
   loadingReviews.value = true
+  reviewsLoadError.value = false
   try {
     const list = await listOrderReviewsApi(orderId)
     if (seq !== reviewLoadSeq) return
     reviews.value = list
   } catch {
     if (seq !== reviewLoadSeq) return
+    reviewsLoadError.value = true
     reviews.value = []
   } finally {
     if (seq === reviewLoadSeq) {
@@ -285,15 +288,17 @@ async function loadReviews(orderId: number) {
 
 async function handleSubmitReview() {
   if (!order.value || submittingReview.value) return
+  const targetOrderId = order.value.id
   submittingReview.value = true
   try {
-    await createOrderReviewApi(order.value.id, {
+    await createOrderReviewApi(targetOrderId, {
       rating: reviewRating.value,
       comment: reviewComment.value
     })
+    if (order.value?.id !== targetOrderId) return
     reviewComment.value = ''
     ElMessage.success('评价提交成功，对方信用分已同步更新')
-    await Promise.all([loadReviews(order.value.id), loadOrder()])
+    await Promise.all([loadReviews(targetOrderId), loadOrder()])
   } catch (err: unknown) {
     await showApiError(err, '评价提交失败')
   } finally {
@@ -329,6 +334,11 @@ watch(
   () => {
     sellerVerifyCodeInput.value = ''
     confirmDialogVisible.value = false
+    reviewLoadSeq++
+    reviews.value = []
+    reviewsLoadError.value = false
+    reviewRating.value = 5
+    reviewComment.value = ''
     loadOrder()
   }
 )
@@ -479,6 +489,19 @@ onMounted(loadOrder)
 
     <el-card v-if="order && order.status === 'COMPLETED'" shadow="never" class="mt-16" v-loading="loadingReviews">
       <h3 class="review-title">交易双向互评</h3>
+
+      <el-alert
+        v-if="reviewsLoadError"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="加载评价记录失败，请点击重试"
+        class="mb-12"
+      >
+        <template #default>
+          <el-button size="small" plain class="mt-8" @click="order && loadReviews(order.id)">重新加载评价</el-button>
+        </template>
+      </el-alert>
 
       <div v-if="canReview" class="review-form">
         <div class="rating-row">

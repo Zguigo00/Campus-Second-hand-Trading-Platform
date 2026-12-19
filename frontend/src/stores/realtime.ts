@@ -18,6 +18,7 @@ export const useRealtimeStore = defineStore('realtime', () => {
 
   let stompClient: Client | null = null
   let refreshSeq = 0
+  const seenNotificationIds = new Set<number>()
 
   const chatListeners = new Set<ChatMessageListener>()
   const notificationListeners = new Set<NotificationListener>()
@@ -49,7 +50,6 @@ export const useRealtimeStore = defineStore('realtime', () => {
       disconnect()
       return
     }
-    void refreshUnreadCounts()
 
     if (stompClient) {
       if (!stompClient.active) {
@@ -61,21 +61,30 @@ export const useRealtimeStore = defineStore('realtime', () => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
     const brokerUrl = buildStompBrokerUrl(import.meta.env.VITE_API_BASE_URL || '', origin)
 
-    stompClient = createRealtimeStompClient({
+    const instance = createRealtimeStompClient({
       brokerUrl,
       getAccessToken: () => browserTokenStorage.getAccessToken(),
       onConnected: () => {
+        if (stompClient !== instance) return
         connected.value = true
         void refreshUnreadCounts()
       },
       onDisconnected: () => {
+        if (stompClient !== instance) return
         connected.value = false
       },
       onNotification: (item) => {
+        if (stompClient !== instance) return
+        if (seenNotificationIds.has(item.id)) return
+        if (seenNotificationIds.size > 200) {
+          seenNotificationIds.clear()
+        }
+        seenNotificationIds.add(item.id)
         unreadNotificationCount.value += 1
         notificationListeners.forEach((fn) => fn(item))
       },
       onChatMessage: (message) => {
+        if (stompClient !== instance) return
         const currentUserId = auth.user?.id
         if (
           currentUserId &&
@@ -87,11 +96,14 @@ export const useRealtimeStore = defineStore('realtime', () => {
         chatListeners.forEach((fn) => fn(message))
       },
       onAuthError: () => {
+        if (stompClient !== instance) return
         // Trigger a silent HTTP call so axios interceptor refreshes rotated token if possible
         void refreshUnreadCounts()
       }
     })
-    stompClient.activate()
+    stompClient = instance
+    void refreshUnreadCounts()
+    instance.activate()
   }
 
   function disconnect() {
@@ -100,6 +112,7 @@ export const useRealtimeStore = defineStore('realtime', () => {
     unreadNotificationCount.value = 0
     unreadChatCount.value = 0
     activeChatSessionId.value = null
+    seenNotificationIds.clear()
     if (stompClient) {
       const clientToStop = stompClient
       stompClient = null

@@ -1,11 +1,11 @@
 package com.campus.trading.domain.realtime;
 
 import com.campus.trading.domain.notification.NotificationData;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.annotation.Fallback;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnMissingBean(RealtimeMessageGateway.class)
+@Fallback
 public class NoOpRealtimeMessageGateway implements RealtimeMessageGateway {
 
     @Override

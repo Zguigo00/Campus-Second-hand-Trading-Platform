@@ -83,6 +83,14 @@ class ItemCommentServiceTest {
         ItemEntity item = item(100L, 10L, ItemStatus.ON_SALE);
         when(itemMapper.selectById(100L)).thenReturn(item);
 
+        ItemCommentEntity root = new ItemCommentEntity();
+        root.setId(1L);
+        root.setItemId(100L);
+        root.setUserId(30L);
+        root.setParentId(null);
+        root.setDeleted(false);
+        when(commentMapper.selectById(1L)).thenReturn(root);
+
         ItemCommentEntity level2Reply = new ItemCommentEntity();
         level2Reply.setId(5L);
         level2Reply.setItemId(100L);
@@ -126,6 +134,32 @@ class ItemCommentServiceTest {
 
         commentService.deleteComment(20L, false, 8L);
         verify(commentMapper).softDelete(8L);
+        verify(commentMapper).softDeleteRepliesByParentId(8L);
+    }
+
+    @Test
+    void replyingToOrphanedReplyWhoseRootWasDeletedThrowsNotFound() {
+        ItemEntity item = item(100L, 10L, ItemStatus.ON_SALE);
+        when(itemMapper.selectById(100L)).thenReturn(item);
+
+        ItemCommentEntity deletedRoot = new ItemCommentEntity();
+        deletedRoot.setId(1L);
+        deletedRoot.setItemId(100L);
+        deletedRoot.setDeleted(true);
+        when(commentMapper.selectById(1L)).thenReturn(deletedRoot);
+
+        ItemCommentEntity orphanReply = new ItemCommentEntity();
+        orphanReply.setId(5L);
+        orphanReply.setItemId(100L);
+        orphanReply.setUserId(20L);
+        orphanReply.setParentId(1L);
+        orphanReply.setDeleted(false);
+        when(commentMapper.selectById(5L)).thenReturn(orphanReply);
+
+        assertThatThrownBy(() -> commentService.createComment(30L, 100L, 5L, "追问一句"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.NOT_FOUND);
     }
 
     private ItemEntity item(Long id, Long sellerId, ItemStatus status) {

@@ -90,7 +90,8 @@ class ReviewServiceTest {
             e.setId(900L);
             return 1;
         }).when(orderReviewMapper).insert(any(OrderReviewEntity.class));
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(user(20L, "买家小明"), user(10L, "卖家学长")));
+        when(userMapper.applyReviewMetrics(10L, 2, 1)).thenReturn(1);
+        when(userMapper.selectByIds(any())).thenReturn(List.of(user(20L, "买家小明"), user(10L, "卖家学长")));
 
         OrderReviewData result = reviewService.createReview(20L, 500L, 5, " 准时面交，成色很新 ");
 
@@ -181,7 +182,7 @@ class ReviewServiceTest {
         Page<OrderReviewEntity> page = new Page<>(1, 10, 1);
         page.setRecords(List.of(entity));
         when(orderReviewMapper.selectPage(any(), any())).thenReturn(page);
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(user(20L, "买家小明")));
+        when(userMapper.selectByIds(any())).thenReturn(List.of(user(20L, "买家小明")));
 
         UserReputationData rep = reviewService.getUserReputation(10L, 1, 10);
 

@@ -47,6 +47,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -360,6 +361,23 @@ class OrderServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void notificationFailureDoesNotRollbackExpiredOrderCancellation() {
+        OrderEntity order = pendingOrder(606L, 100L, 20L, 10L, 1);
+        order.setConfirmExpireAt(LocalDateTime.now(OrderService.APP_ZONE).minusMinutes(5));
+        when(orderMapper.selectById(606L)).thenReturn(order);
+        when(orderMapper.cancelExpiredPendingOrder(eq(606L), anyString(), any()))
+                .thenReturn(1);
+        doThrow(new RuntimeException("notification db glitch"))
+                .when(notificationService).notifyUser(anyLong(), any(), anyString(), anyString(), anyString(), anyLong());
+
+        boolean cancelled = orderService.cancelExpiredOrder(606L, OrderStatus.PENDING_CONFIRM);
+
+        assertThat(cancelled).isTrue();
+        verify(itemMapper).releaseLockedStock(100L, 1);
+        verify(userMapper).adjustCreditScore(10L, -1);
     }
 
     private ItemEntity onSaleItem(Long id, Long sellerId, int stock, int version) {

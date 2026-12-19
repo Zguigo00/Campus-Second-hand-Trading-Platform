@@ -3,7 +3,6 @@ package com.campus.trading.api.controller;
 import com.campus.trading.api.dto.chat.OpenChatSessionRequest;
 import com.campus.trading.api.dto.chat.SendChatMessageRequest;
 import com.campus.trading.api.security.AuthenticatedUser;
-import com.campus.trading.api.websocket.StompUserPrincipal;
 import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.api.Result;
 import com.campus.trading.common.ratelimit.RateLimit;
@@ -12,8 +11,6 @@ import com.campus.trading.domain.chat.ChatMessageData;
 import com.campus.trading.domain.chat.ChatService;
 import com.campus.trading.domain.chat.ChatSessionData;
 import jakarta.validation.Valid;
-import org.springframework.messaging.handler.annotation.MessageMapping;
-import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,7 +20,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.security.Principal;
 import java.util.List;
 
 @RestController
@@ -83,16 +79,6 @@ public class ChatController {
         return Result.ok();
     }
 
-    @MessageMapping("/chat.send")
-    public void sendViaStomp(@Payload StompSendMessagePayload payload, Principal principal) {
-        if (principal instanceof StompUserPrincipal stompUser && payload != null && payload.sessionId() != null) {
-            chatService.sendMessage(stompUser.userId(), payload.sessionId(), payload.content());
-        }
-    }
-
     public record UnreadChatResponse(long unreadCount) {
-    }
-
-    public record StompSendMessagePayload(Long sessionId, String content) {
     }
 }

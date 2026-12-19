@@ -107,7 +107,10 @@ public class ReviewService {
             throw new BusinessException(ErrorCode.CONFLICT, "您已评价过该订单");
         }
 
-        userMapper.applyReviewMetrics(revieweeId, creditDelta, positiveIncrement);
+        int updatedUser = userMapper.applyReviewMetrics(revieweeId, creditDelta, positiveIncrement);
+        if (updatedUser != 1) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "被评价用户不存在");
+        }
 
         Map<Long, UserEntity> users = loadUsers(Set.of(reviewerId, revieweeId));
         String reviewerNickname = nicknameOf(users.get(reviewerId), reviewerId);
@@ -250,7 +253,7 @@ public class ReviewService {
         if (userIds.isEmpty()) {
             return Map.of();
         }
-        List<UserEntity> found = userMapper.selectBatchIds(userIds);
+        List<UserEntity> found = userMapper.selectByIds(userIds);
         Map<Long, UserEntity> map = new HashMap<>();
         if (found != null) {
             for (UserEntity u : found) {

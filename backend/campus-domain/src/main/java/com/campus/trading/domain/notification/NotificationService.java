@@ -3,6 +3,7 @@ package com.campus.trading.domain.notification;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campus.trading.common.api.PageResult;
+import com.campus.trading.common.text.TextTruncator;
 import com.campus.trading.domain.order.OrderService;
 import com.campus.trading.domain.realtime.RealtimeMessageGateway;
 import org.slf4j.Logger;
@@ -123,6 +124,6 @@ public class NotificationService {
         if (raw == null) {
             return "";
         }
-        return raw.length() <= max ? raw : raw.substring(0, max);
+        return TextTruncator.truncate(raw, max);
     }
 }

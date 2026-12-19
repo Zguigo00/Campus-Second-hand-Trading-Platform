@@ -6,6 +6,7 @@ import com.campus.trading.common.api.ErrorCode;
 import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.exception.BusinessException;
 import com.campus.trading.common.sensitive.DfaSensitiveWordFilter;
+import com.campus.trading.common.text.TextTruncator;
 import com.campus.trading.domain.item.ItemEntity;
 import com.campus.trading.domain.item.ItemImageEntity;
 import com.campus.trading.domain.item.ItemImageMapper;
@@ -67,7 +68,6 @@ public class ChatService {
         this.realtimeMessageGateway = realtimeMessageGateway;
     }
 
-    @Transactional
     public ChatSessionData openOrGetSession(Long buyerId, Long itemId) {
         ItemEntity item = itemMapper.selectById(itemId);
         if (item == null || item.getStatus() == ItemStatus.REMOVED) {
@@ -93,23 +93,32 @@ public class ChatService {
                 session = findSessionByTriple(itemId, buyerId, item.getSellerId());
             }
         }
+        if (session == null) {
+            throw new BusinessException(ErrorCode.CONFLICT, "私聊会话创建冲突，请重试");
+        }
         return enrichSingleSession(session, buyerId, item);
     }
 
     public List<ChatSessionData> listSessions(Long userId) {
-        List<ChatSessionEntity> sessions = sessionMapper.selectList(
+        Page<ChatSessionEntity> sessionPage = sessionMapper.selectPage(
+                new Page<>(1, 100),
                 new LambdaQueryWrapper<ChatSessionEntity>()
                         .and(w -> w.eq(ChatSessionEntity::getBuyerId, userId).or().eq(ChatSessionEntity::getSellerId, userId))
                         .orderByDesc(ChatSessionEntity::getLastMessageAt)
                         .orderByDesc(ChatSessionEntity::getId)
         );
+        List<ChatSessionEntity> sessions = sessionPage != null && sessionPage.getRecords() != null
+                ? sessionPage.getRecords()
+                : List.of();
         if (sessions.isEmpty()) {
             return List.of();
         }
 
+        Set<Long> sessionIds = new HashSet<>();
         Set<Long> itemIds = new HashSet<>();
         Set<Long> userIds = new HashSet<>();
         for (ChatSessionEntity s : sessions) {
+            sessionIds.add(s.getId());
             itemIds.add(s.getItemId());
             userIds.add(s.getBuyerId());
             userIds.add(s.getSellerId());
@@ -117,6 +126,10 @@ public class ChatService {
         Map<Long, ItemEntity> itemMap = indexById(itemMapper.selectByIds(itemIds), ItemEntity::getId);
         Map<Long, UserEntity> userMap = indexById(userMapper.selectByIds(userIds), UserEntity::getId);
         Map<Long, String> coverMap = loadCoverUrls(itemIds);
+        Map<Long, ChatMessageEntity> latestMsgMap = indexById(
+                messageMapper.findLatestBySessionIds(sessionIds),
+                ChatMessageEntity::getSessionId
+        );
         Map<Long, Long> unreadMap = new HashMap<>();
         List<ChatMessageMapper.SessionUnreadRow> unreadRows = messageMapper.countUnreadGroupedBySession(userId);
         if (unreadRows != null) {
@@ -130,8 +143,8 @@ public class ChatService {
             ItemEntity item = itemMap.get(s.getItemId());
             Long counterpartyId = userId.equals(s.getBuyerId()) ? s.getSellerId() : s.getBuyerId();
             UserEntity counterparty = userMap.get(counterpartyId);
-            ChatMessageEntity latest = messageMapper.findLatestBySession(s.getId());
-            String preview = latest != null ? truncate(latest.getContent(), 60) : null;
+            ChatMessageEntity latest = latestMsgMap.get(s.getId());
+            String preview = latest != null ? TextTruncator.truncateWithEllipsis(latest.getContent(), 60) : null;
             result.add(new ChatSessionData(
                     s.getId(),
                     s.getItemId(),
@@ -263,7 +276,7 @@ public class ChatService {
                 counterpartyId,
                 counterparty != null ? counterparty.getNickname() : "校内同学",
                 counterparty != null ? counterparty.getCreditScore() : 100,
-                latest != null ? truncate(latest.getContent(), 60) : null,
+                latest != null ? TextTruncator.truncateWithEllipsis(latest.getContent(), 60) : null,
                 s.getLastMessageAt(),
                 unread
         );
@@ -304,10 +317,5 @@ public class ChatService {
             map.put(idFn.apply(item), item);
         }
         return map;
-    }
-
-    private String truncate(String s, int max) {
-        if (s == null) return null;
-        return s.length() <= max ? s : s.substring(0, max) + "...";
     }
 }

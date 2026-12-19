@@ -6,6 +6,7 @@ import com.campus.trading.common.api.ErrorCode;
 import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.exception.BusinessException;
 import com.campus.trading.common.sensitive.DfaSensitiveWordFilter;
+import com.campus.trading.common.text.TextTruncator;
 import com.campus.trading.domain.item.ItemEntity;
 import com.campus.trading.domain.item.ItemMapper;
 import com.campus.trading.domain.item.ItemStatus;
@@ -72,13 +73,17 @@ public class ItemCommentService {
         }
 
         List<Long> rootIds = roots.stream().map(ItemCommentEntity::getId).toList();
-        List<ItemCommentEntity> allReplies = commentMapper.selectList(
+        Page<ItemCommentEntity> replyPage = commentMapper.selectPage(
+                new Page<>(1, 200),
                 new LambdaQueryWrapper<ItemCommentEntity>()
                         .in(ItemCommentEntity::getParentId, rootIds)
                         .eq(ItemCommentEntity::getDeleted, false)
                         .orderByAsc(ItemCommentEntity::getCreatedAt)
                         .orderByAsc(ItemCommentEntity::getId)
         );
+        List<ItemCommentEntity> allReplies = replyPage != null && replyPage.getRecords() != null
+                ? replyPage.getRecords()
+                : List.of();
 
         Set<Long> userIds = new HashSet<>();
         for (ItemCommentEntity r : roots) {
@@ -129,7 +134,15 @@ public class ItemCommentService {
             if (parent == null || Boolean.TRUE.equals(parent.getDeleted()) || !itemId.equals(parent.getItemId())) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "回复的目标留言不存在");
             }
-            effectiveParentId = parent.getParentId() != null ? parent.getParentId() : parent.getId();
+            if (parent.getParentId() != null) {
+                ItemCommentEntity root = commentMapper.selectById(parent.getParentId());
+                if (root == null || Boolean.TRUE.equals(root.getDeleted()) || !itemId.equals(root.getItemId())) {
+                    throw new BusinessException(ErrorCode.NOT_FOUND, "主留言不存在或已删除");
+                }
+                effectiveParentId = root.getId();
+            } else {
+                effectiveParentId = parent.getId();
+            }
             replyToUserId = parent.getUserId();
         }
 
@@ -144,7 +157,7 @@ public class ItemCommentService {
         entity.setCreatedAt(now);
         commentMapper.insert(entity);
 
-        String preview = content.length() > 60 ? content.substring(0, 60) + "..." : content;
+        String preview = TextTruncator.truncateWithEllipsis(content, 60);
         if (replyToUserId != null && !replyToUserId.equals(userId)) {
             notificationService.notifyUser(
                     replyToUserId,
@@ -185,6 +198,9 @@ public class ItemCommentService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅留言作者或管理员可删除");
         }
         commentMapper.softDelete(commentId);
+        if (comment.getParentId() == null) {
+            commentMapper.softDeleteRepliesByParentId(commentId);
+        }
     }
 
     private ItemCommentData toDto(
