@@ -171,6 +171,24 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("limit") int limit
     );
 
+    @Select("""
+            SELECT * FROM orders
+            WHERE (buyer_id = #{userId} OR seller_id = #{userId})
+              AND status IN ('PENDING_CONFIRM', 'MEETUP_PENDING')
+            ORDER BY id ASC
+            FOR UPDATE
+            """)
+    List<OrderEntity> findActiveOrdersByUserForUpdate(@Param("userId") Long userId);
+
+    @Select("""
+            SELECT * FROM orders
+            WHERE item_id = #{itemId}
+              AND status IN ('PENDING_CONFIRM', 'MEETUP_PENDING')
+            ORDER BY id ASC
+            FOR UPDATE
+            """)
+    List<OrderEntity> findActiveOrdersByItemForUpdate(@Param("itemId") Long itemId);
+
     @Update("""
             UPDATE orders
             SET status = 'CANCELLED',

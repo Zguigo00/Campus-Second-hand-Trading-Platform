@@ -371,7 +371,7 @@ class OrderServiceTest {
         when(orderMapper.cancelExpiredPendingOrder(eq(606L), anyString(), any()))
                 .thenReturn(1);
         doThrow(new RuntimeException("notification db glitch"))
-                .when(notificationService).notifyUser(anyLong(), any(), anyString(), anyString(), anyString(), anyLong());
+                .when(notificationService).notifyUserAfterCommitSafely(anyLong(), any(), anyString(), anyString(), anyString(), anyLong());
 
         boolean cancelled = orderService.cancelExpiredOrder(606L, OrderStatus.PENDING_CONFIRM);
 

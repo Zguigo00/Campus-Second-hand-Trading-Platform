@@ -28,7 +28,7 @@ jmeter -n -t perf/campus-item-detail-cache-test.jmx \
 ## 2. 50 并发抢购孤品零超卖压测
 
 ### 准备买家 JWT CSV（`perf/buyer_tokens.csv`）
-使用测试账号登录获取至少 1 个（建议 50 个不同买家）有效 `accessToken`，按如下格式保存：
+使用测试账号登录获取与并发线程数一致（如 50 个不同买家，以避开单用户每分钟 20 次幂等令牌限流）的有效 `accessToken`，按如下格式保存至 `perf/buyer_tokens.csv`：
 ```csv
 BUYER_JWT
 eyJhbGciOiJIUzI1NiJ9...
@@ -36,11 +36,12 @@ eyJhbGciOiJIUzI1NiJ9...
 ```
 
 ### 执行集合点并发抢单
+> 注意：JMeter `CSVDataSet` 相对路径以 `.jmx` 所在目录（`perf/`）为基准，因此传 `-JTOKENS_CSV=buyer_tokens.csv` 或绝对路径。
 ```bash
 jmeter -n -t perf/campus-order-spike-zero-oversell.jmx \
   -JPROTOCOL=http -JHOST=127.0.0.1 -JPORT=8080 \
   -JITEM_ID=1 -JPICKUP_POINT_ID=1 -JTHREADS=50 \
-  -JTOKENS_CSV=perf/buyer_tokens.csv \
+  -JTOKENS_CSV=buyer_tokens.csv \
   -l perf/results-order-spike.jtl -e -o perf/report-order-spike
 ```
 

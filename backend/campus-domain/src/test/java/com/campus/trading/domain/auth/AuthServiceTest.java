@@ -31,7 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -200,6 +202,23 @@ class AuthServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    void markUserBannedHandlesTransientRedisFailureGracefullyAndIsUserBannedReflectsState() {
+        UserEntity user = activeUser(55L, Instant.now().minusSeconds(60));
+        when(userMapper.selectById(55L)).thenReturn(user);
+        doThrow(new RuntimeException("redis-state timeout"))
+                .when(valueOps).set(eq(AuthService.tokenValidAfterKey(55L)), eq("BANNED"), any());
+
+        // Must not throw after MySQL update succeeds
+        authService.markUserBanned(55L);
+
+        verify(userMapper).updateById(any(UserEntity.class));
+        verify(stateRedisTemplate).delete(AuthService.tokenValidAfterKey(55L));
+
+        fakeStateStore.put(AuthService.tokenValidAfterKey(55L), "BANNED");
+        assertThat(authService.isUserBanned(55L)).isTrue();
     }
 
     private UserEntity activeUser(Long id, Instant tokenValidAfter) {

@@ -25,8 +25,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
@@ -111,48 +109,44 @@ public class AdminModerationService {
 
         String reason = normalizeReason(rawReason, "账号因违规被管理员封禁");
 
-        // 1. Mark user BANNED & invalidate tokens in MySQL + redis-state
+        // 1. Acquire current-read row locks on active orders FIRST (orders -> items lock order matching OrderService)
+        List<OrderEntity> activeOrders = orderMapper.findActiveOrdersByUserForUpdate(targetUserId);
+
+        // 2. Mark user BANNED & invalidate tokens in MySQL + redis-state (guarded afterCommit)
         authService.markUserBanned(targetUserId);
 
-        // 2. Collect & off-shelf seller's ON_SALE / LOCKED items BEFORE releasing locked stock
+        // 3. Lock & off-shelf seller's ON_SALE / LOCKED items BEFORE releasing locked stock
         // so banned seller's LOCKED items remain OFF_SHELF rather than returning to ON_SALE.
-        List<ItemEntity> sellerActiveItems = itemMapper.selectList(
-                new LambdaQueryWrapper<ItemEntity>()
-                        .eq(ItemEntity::getSellerId, targetUserId)
-                        .in(ItemEntity::getStatus, ItemStatus.ON_SALE, ItemStatus.LOCKED)
-        );
         Set<Long> itemIdsToEvict = new LinkedHashSet<>();
-        for (ItemEntity item : sellerActiveItems) {
-            itemIdsToEvict.add(item.getId());
+        List<Long> sellerActiveItemIds = itemMapper.findActiveItemIdsBySellerForUpdate(targetUserId);
+        if (sellerActiveItemIds != null) {
+            itemIdsToEvict.addAll(sellerActiveItemIds);
         }
         int offShelvedItems = itemMapper.offShelfActiveItemsBySeller(targetUserId);
 
-        // 3. Force-cancel all active orders where banned user is buyer or seller,
-        // releasing locked stock and notifying innocent counterparties.
-        List<OrderEntity> activeOrders = orderMapper.selectList(
-                new LambdaQueryWrapper<OrderEntity>()
-                        .in(OrderEntity::getStatus, OrderStatus.PENDING_CONFIRM.name(), OrderStatus.MEETUP_PENDING.name())
-                        .and(w -> w.eq(OrderEntity::getBuyerId, targetUserId).or().eq(OrderEntity::getSellerId, targetUserId))
-        );
+        // 4. Force-cancel locked active orders, release stock with strict row-count check, notify counterparties
         LocalDateTime now = LocalDateTime.now(OrderService.APP_ZONE);
         String cancelReason = TextTruncator.truncate("交易对方账号被封禁，系统自动关闭订单：" + reason, 255);
         int cancelledOrders = 0;
 
-        for (OrderEntity order : activeOrders) {
-            int updated = orderMapper.forceCancelActiveOrder(order.getId(), cancelReason, now);
-            if (updated == 1) {
-                cancelledOrders++;
-                itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
-                itemIdsToEvict.add(order.getItemId());
-                Long counterpartyId = targetUserId.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
-                notifyAfterCommitSafely(
-                        counterpartyId,
-                        NotificationType.ORDER_CANCELLED,
-                        "交易对方账号被封禁，订单已自动取消",
-                        "订单 " + order.getOrderNo() + " 因交易对方违规封禁已自动取消，涉及库存已恢复。",
-                        "ORDER",
-                        order.getId()
-                );
+        if (activeOrders != null) {
+            for (OrderEntity order : activeOrders) {
+                int updated = orderMapper.forceCancelActiveOrder(order.getId(), cancelReason, now);
+                if (updated == 1) {
+                    cancelledOrders++;
+                    int released = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+                    requireStockReleased(released, order.getId(), order.getItemId(), order.getQuantity(), "banUser");
+                    itemIdsToEvict.add(order.getItemId());
+                    Long counterpartyId = targetUserId.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
+                    notificationService.notifyUserAfterCommitSafely(
+                            counterpartyId,
+                            NotificationType.ORDER_CANCELLED,
+                            "交易对方账号被封禁，订单已自动取消",
+                            "订单 " + order.getOrderNo() + " 因交易对方违规封禁已自动取消，涉及库存已恢复。",
+                            "ORDER",
+                            order.getId()
+                    );
+                }
             }
         }
 
@@ -170,11 +164,11 @@ public class AdminModerationService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "目标用户不存在");
         }
         if (target.getStatus() != UserStatus.BANNED) {
-            return;
+            throw new BusinessException(ErrorCode.CONFLICT, "该用户当前未被封禁");
         }
         // Reversible unban restores login ability only; off-shelved items & cancelled orders remain untouched.
         authService.markUserUnbanned(targetUserId);
-        notifyAfterCommitSafely(
+        notificationService.notifyUserAfterCommitSafely(
                 targetUserId,
                 NotificationType.SYSTEM,
                 "账号已解除封禁",
@@ -190,36 +184,46 @@ public class AdminModerationService {
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         }
+        if (item.getStatus() == ItemStatus.REMOVED) {
+            return 0;
+        }
+        if (item.getStatus() == ItemStatus.SOLD) {
+            throw new BusinessException(ErrorCode.CONFLICT, "已售出商品不可执行强制下架");
+        }
         String reason = normalizeReason(rawReason, "商品因违规被管理员强制下架");
-        itemMapper.forceRemoveItem(itemId);
 
-        List<OrderEntity> activeOrders = orderMapper.selectList(
-                new LambdaQueryWrapper<OrderEntity>()
-                        .eq(OrderEntity::getItemId, itemId)
-                        .in(OrderEntity::getStatus, OrderStatus.PENDING_CONFIRM.name(), OrderStatus.MEETUP_PENDING.name())
-        );
+        // Lock active orders on this item FIRST (orders -> items lock order matching OrderService)
+        List<OrderEntity> activeOrders = orderMapper.findActiveOrdersByItemForUpdate(itemId);
+        int removed = itemMapper.forceRemoveItem(itemId);
+        if (removed == 0) {
+            return 0;
+        }
+
         LocalDateTime now = LocalDateTime.now(OrderService.APP_ZONE);
         String cancelReason = TextTruncator.truncate("商品被管理员强制下架：" + reason, 255);
         int cancelledOrders = 0;
 
-        for (OrderEntity order : activeOrders) {
-            int updated = orderMapper.forceCancelActiveOrder(order.getId(), cancelReason, now);
-            if (updated == 1) {
-                cancelledOrders++;
-                itemMapper.releaseLockedStock(itemId, order.getQuantity());
-                notifyAfterCommitSafely(
-                        order.getBuyerId(),
-                        NotificationType.ORDER_CANCELLED,
-                        "商品已被管理员强制下架，订单自动关闭",
-                        "您预订的「" + item.getTitle() + "」（订单 " + order.getOrderNo() + "）因商品违规下架已自动关闭。",
-                        "ORDER",
-                        order.getId()
-                );
+        if (activeOrders != null) {
+            for (OrderEntity order : activeOrders) {
+                int updated = orderMapper.forceCancelActiveOrder(order.getId(), cancelReason, now);
+                if (updated == 1) {
+                    cancelledOrders++;
+                    int released = itemMapper.releaseLockedStock(itemId, order.getQuantity());
+                    requireStockReleased(released, order.getId(), itemId, order.getQuantity(), "forceRemoveItem");
+                    notificationService.notifyUserAfterCommitSafely(
+                            order.getBuyerId(),
+                            NotificationType.ORDER_CANCELLED,
+                            "商品已被管理员强制下架，订单自动关闭",
+                            "您预订的「" + item.getTitle() + "」（订单 " + order.getOrderNo() + "）因商品违规下架已自动关闭。",
+                            "ORDER",
+                            order.getId()
+                    );
+                }
             }
         }
 
         itemCacheEvictor.evictItemAfterCommit(itemId);
-        notifyAfterCommitSafely(
+        notificationService.notifyUserAfterCommitSafely(
                 item.getSellerId(),
                 NotificationType.SYSTEM,
                 "您的商品已被管理员强制下架",
@@ -251,7 +255,9 @@ public class AdminModerationService {
             throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
         }
 
-        itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+        int released = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
+        requireStockReleased(released, orderId, order.getItemId(), order.getQuantity(), "forceCancelOrderWithFault");
+
         if (faultUserId != null) {
             userMapper.adjustCreditScore(faultUserId, -3);
         }
@@ -264,8 +270,16 @@ public class AdminModerationService {
                 ? "订单 " + order.getOrderNo() + " 经管理员裁决强制关闭，判定违约扣除 3 分信用，库存已恢复。原因：" + reason
                 : "订单 " + order.getOrderNo() + " 经管理员裁决已强制关闭，库存已恢复。原因：" + reason;
 
-        notifyAfterCommitSafely(order.getBuyerId(), NotificationType.ORDER_CANCELLED, "管理员裁决关闭订单", buyerMsg, "ORDER", orderId);
-        notifyAfterCommitSafely(order.getSellerId(), NotificationType.ORDER_CANCELLED, "管理员裁决关闭订单", sellerMsg, "ORDER", orderId);
+        notificationService.notifyUserAfterCommitSafely(order.getBuyerId(), NotificationType.ORDER_CANCELLED, "管理员裁决关闭订单", buyerMsg, "ORDER", orderId);
+        notificationService.notifyUserAfterCommitSafely(order.getSellerId(), NotificationType.ORDER_CANCELLED, "管理员裁决关闭订单", sellerMsg, "ORDER", orderId);
+    }
+
+    private void requireStockReleased(int updatedRows, Long orderId, Long itemId, int qty, String op) {
+        if (updatedRows != 1) {
+            log.error("Inventory invariant violation during {}: orderId={}, itemId={}, quantity={}, updated={}",
+                    op, orderId, itemId, qty, updatedRows);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "订单回补库存异常，操作已回滚");
+        }
     }
 
     private String normalizeReason(String raw, String fallback) {
@@ -273,32 +287,5 @@ public class AdminModerationService {
             return fallback;
         }
         return TextTruncator.truncate(raw.trim(), 200);
-    }
-
-    private void notifyAfterCommitSafely(
-            Long userId,
-            NotificationType type,
-            String title,
-            String content,
-            String refType,
-            Long refId
-    ) {
-        Runnable send = () -> {
-            try {
-                notificationService.notifyUser(userId, type, title, content, refType, refId);
-            } catch (Exception ex) {
-                log.warn("Non-fatal moderation notification failure for user {} refId {}: {}", userId, refId, ex.getMessage());
-            }
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    send.run();
-                }
-            });
-        } else {
-            send.run();
-        }
     }
 }

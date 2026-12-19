@@ -93,15 +93,15 @@ function pickupName(id: number) {
 }
 
 onMounted(async () => {
+  void fetchAnnouncementsApi()
+    .then((res) => {
+      announcements.value = res
+    })
+    .catch(() => {})
   try {
-    const [refRes, hotRes, annRes] = await Promise.all([
-      fetchBootstrapReference(),
-      fetchHotItemsApi(4),
-      fetchAnnouncementsApi().catch(() => [])
-    ])
+    const [refRes, hotRes] = await Promise.all([fetchBootstrapReference(), fetchHotItemsApi(4)])
     reference.value = refRes
     hotItems.value = hotRes
-    announcements.value = annRes
   } catch {
     // Error handled gracefully by loadItems
   }

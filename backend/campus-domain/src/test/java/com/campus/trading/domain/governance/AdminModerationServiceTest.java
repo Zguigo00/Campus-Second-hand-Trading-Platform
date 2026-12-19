@@ -28,7 +28,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -81,18 +80,16 @@ class AdminModerationServiceTest {
     }
 
     @Test
-    void banUserCascadesSessionRevocationOffShelvesItemsBeforeReleasingOrderStockAndNotifiesCounterparties() {
+    void banUserLocksOrdersThenOffShelvesSellerItemsBeforeReleasingStockAndNotifiesCounterparties() {
         UserEntity badStudent = user(20L, UserRole.STUDENT, UserStatus.ACTIVE);
         when(userMapper.selectById(20L)).thenReturn(badStudent);
 
-        ItemEntity ownOnSale = item(101L, 20L, ItemStatus.ON_SALE);
-        ItemEntity ownLocked = item(102L, 20L, ItemStatus.LOCKED);
-        when(itemMapper.selectList(any())).thenReturn(List.of(ownOnSale, ownLocked));
-        when(itemMapper.offShelfActiveItemsBySeller(20L)).thenReturn(2);
-
         OrderEntity asSellerOrder = activeOrder(501L, 102L, 30L, 20L, 1);
         OrderEntity asBuyerOrder = activeOrder(502L, 205L, 20L, 40L, 2);
-        when(orderMapper.selectList(any())).thenReturn(List.of(asSellerOrder, asBuyerOrder));
+        when(orderMapper.findActiveOrdersByUserForUpdate(20L)).thenReturn(List.of(asSellerOrder, asBuyerOrder));
+        when(itemMapper.findActiveItemIdsBySellerForUpdate(20L)).thenReturn(List.of(101L, 102L));
+        when(itemMapper.offShelfActiveItemsBySeller(20L)).thenReturn(2);
+
         when(orderMapper.forceCancelActiveOrder(eq(501L), anyString(), any())).thenReturn(1);
         when(orderMapper.forceCancelActiveOrder(eq(502L), anyString(), any())).thenReturn(1);
         when(itemMapper.releaseLockedStock(102L, 1)).thenReturn(1);
@@ -104,8 +101,9 @@ class AdminModerationServiceTest {
         assertThat(result.offShelvedItems()).isEqualTo(2);
         assertThat(result.cancelledOrders()).isEqualTo(2);
 
-        // Critical invariant: seller's active items MUST be off-shelved BEFORE releasing locked stock
-        InOrder order = inOrder(authService, itemMapper, orderMapper);
+        // Lock order: orders FOR UPDATE -> mark banned -> off-shelf seller items -> cancel orders & release stock
+        InOrder order = inOrder(orderMapper, authService, itemMapper);
+        order.verify(orderMapper).findActiveOrdersByUserForUpdate(20L);
         order.verify(authService).markUserBanned(20L);
         order.verify(itemMapper).offShelfActiveItemsBySeller(20L);
         order.verify(orderMapper).forceCancelActiveOrder(eq(501L), anyString(), any());
@@ -114,12 +112,19 @@ class AdminModerationServiceTest {
         verify(itemCacheEvictor).evictItemAfterCommit(101L);
         verify(itemCacheEvictor).evictItemAfterCommit(102L);
         verify(itemCacheEvictor).evictItemAfterCommit(205L);
-        verify(notificationService).notifyUser(eq(30L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(501L));
-        verify(notificationService).notifyUser(eq(40L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(502L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(30L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(501L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(40L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(502L));
     }
 
     @Test
-    void unbanUserRestoresLoginOnlyWithoutReListingItemsOrOrders() {
+    void unbanUserRejectsAlreadyActiveUserAndRestoresLoginOnlyForBannedUser() {
+        UserEntity active = user(21L, UserRole.STUDENT, UserStatus.ACTIVE);
+        when(userMapper.selectById(21L)).thenReturn(active);
+        assertThatThrownBy(() -> moderationService.unbanUser(1L, 21L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
         UserEntity banned = user(20L, UserRole.STUDENT, UserStatus.BANNED);
         when(userMapper.selectById(20L)).thenReturn(banned);
 
@@ -131,13 +136,17 @@ class AdminModerationServiceTest {
     }
 
     @Test
-    void forceRemoveItemCancelsActiveOrdersAndNotifiesSellerAndBuyers() {
+    void forceRemoveItemIsIdempotentForRemovedItemsAndCancelsActiveOrdersWithCheckedStockRelease() {
+        ItemEntity alreadyRemoved = item(104L, 10L, ItemStatus.REMOVED);
+        when(itemMapper.selectById(104L)).thenReturn(alreadyRemoved);
+        assertThat(moderationService.forceRemoveItem(1L, 104L, "重复操作")).isZero();
+        verify(notificationService, never()).notifyUserAfterCommitSafely(any(), any(), any(), any(), any(), any());
+
         ItemEntity item = item(105L, 10L, ItemStatus.ON_SALE);
         when(itemMapper.selectById(105L)).thenReturn(item);
-        when(itemMapper.forceRemoveItem(105L)).thenReturn(1);
-
         OrderEntity active = activeOrder(601L, 105L, 20L, 10L, 1);
-        when(orderMapper.selectList(any())).thenReturn(List.of(active));
+        when(orderMapper.findActiveOrdersByItemForUpdate(105L)).thenReturn(List.of(active));
+        when(itemMapper.forceRemoveItem(105L)).thenReturn(1);
         when(orderMapper.forceCancelActiveOrder(eq(601L), anyString(), any())).thenReturn(1);
         when(itemMapper.releaseLockedStock(105L, 1)).thenReturn(1);
 
@@ -146,29 +155,35 @@ class AdminModerationServiceTest {
         assertThat(cancelled).isEqualTo(1);
         verify(itemMapper).forceRemoveItem(105L);
         verify(itemCacheEvictor).evictItemAfterCommit(105L);
-        verify(notificationService).notifyUser(eq(10L), eq(NotificationType.SYSTEM), anyString(), anyString(), eq("ITEM"), eq(105L));
-        verify(notificationService).notifyUser(eq(20L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(601L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(10L), eq(NotificationType.SYSTEM), anyString(), anyString(), eq("ITEM"), eq(105L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(20L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(601L));
     }
 
     @Test
-    void forceCancelOrderWithFaultDeductsThreeCreditPointsFromFaultyParticipant() {
+    void forceCancelOrderWithFaultChecksStockReleaseAndDeductsThreeCreditPoints() {
         OrderEntity order = activeOrder(701L, 105L, 20L, 10L, 1);
         when(orderMapper.selectById(701L)).thenReturn(order);
         when(orderMapper.forceCancelActiveOrder(eq(701L), anyString(), any())).thenReturn(1);
-        when(itemMapper.releaseLockedStock(105L, 1)).thenReturn(1);
+        when(itemMapper.releaseLockedStock(105L, 1)).thenReturn(0, 1);
 
         assertThatThrownBy(() -> moderationService.forceCancelOrderWithFault(1L, 701L, 999L, "无效违约方"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
 
+        // Inventory mismatch must throw INTERNAL_ERROR and NOT deduct credit
+        assertThatThrownBy(() -> moderationService.forceCancelOrderWithFault(1L, 701L, 20L, "库存异常"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INTERNAL_ERROR);
+        verify(userMapper, never()).adjustCreditScore(anyLong(), eq(-3));
+
         moderationService.forceCancelOrderWithFault(1L, 701L, 20L, "买家面交放鸽子");
 
         verify(userMapper).adjustCreditScore(20L, -3);
-        verify(itemMapper).releaseLockedStock(105L, 1);
         verify(itemCacheEvictor).evictItemAfterCommit(105L);
-        verify(notificationService).notifyUser(eq(20L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(701L));
-        verify(notificationService).notifyUser(eq(10L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(701L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(20L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(701L));
+        verify(notificationService).notifyUserAfterCommitSafely(eq(10L), eq(NotificationType.ORDER_CANCELLED), anyString(), anyString(), eq("ORDER"), eq(701L));
     }
 
     private UserEntity user(Long id, UserRole role, UserStatus status) {

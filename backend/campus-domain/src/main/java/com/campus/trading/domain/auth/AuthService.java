@@ -9,6 +9,8 @@ import com.campus.trading.domain.user.UserEntity;
 import com.campus.trading.domain.user.UserMapper;
 import com.campus.trading.domain.user.UserRole;
 import com.campus.trading.domain.user.UserStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -29,6 +31,7 @@ import java.util.UUID;
 public class AuthService {
 
     public static final ZoneId APP_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final String REFRESH_KEY_PREFIX = "auth:refresh:";
     private static final String VALID_AFTER_PREFIX = "user:token_valid_after:";
     private static final String STATE_BANNED = "BANNED";
@@ -179,7 +182,9 @@ public class AuthService {
         user.setStatus(UserStatus.BANNED);
         user.setTokenValidAfter(LocalDateTime.ofInstant(now, APP_ZONE));
         userMapper.updateById(user);
-        runAfterCommit(() -> stateRedisTemplate.opsForValue().set(tokenValidAfterKey(userId), STATE_BANNED, Duration.ofDays(7)));
+        runAfterCommitSafely(userId, () ->
+                stateRedisTemplate.opsForValue().set(tokenValidAfterKey(userId), STATE_BANNED, Duration.ofDays(7))
+        );
     }
 
     public void markUserUnbanned(Long userId) {
@@ -191,19 +196,52 @@ public class AuthService {
         user.setStatus(UserStatus.ACTIVE);
         user.setTokenValidAfter(LocalDateTime.ofInstant(now, APP_ZONE));
         userMapper.updateById(user);
-        runAfterCommit(() -> cacheActiveValidAfter(userId, now));
+        runAfterCommitSafely(userId, () -> cacheActiveValidAfter(userId, now));
     }
 
-    private void runAfterCommit(Runnable action) {
+    public boolean isUserBanned(Long userId) {
+        if (userId == null) {
+            return true;
+        }
+        try {
+            String state = stateRedisTemplate.opsForValue().get(tokenValidAfterKey(userId));
+            if (STATE_BANNED.equals(state)) {
+                return true;
+            }
+            if (state != null && state.startsWith(STATE_ACTIVE_PREFIX)) {
+                return false;
+            }
+        } catch (Exception ex) {
+            log.warn("redis-state unavailable while checking ban status for user {}, falling back to MySQL: {}",
+                    userId, ex.getMessage());
+        }
+        UserEntity user = userMapper.selectById(userId);
+        return user == null || user.getStatus() == UserStatus.BANNED;
+    }
+
+    private void runAfterCommitSafely(Long userId, Runnable action) {
+        Runnable guarded = () -> {
+            try {
+                action.run();
+            } catch (Exception ex) {
+                log.error("Failed to sync token_valid_after state in redis-state for user {}; attempting eviction fallback: {}",
+                        userId, ex.getMessage());
+                try {
+                    stateRedisTemplate.delete(tokenValidAfterKey(userId));
+                } catch (Exception deleteEx) {
+                    log.error("Fallback redis-state key delete also failed for user {}: {}", userId, deleteEx.getMessage());
+                }
+            }
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    action.run();
+                    guarded.run();
                 }
             });
         } else {
-            action.run();
+            guarded.run();
         }
     }
 

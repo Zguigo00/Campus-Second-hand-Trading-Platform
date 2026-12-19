@@ -174,7 +174,7 @@ class ReportServiceTest {
         ));
 
         verify(adminModerationService).banUser(eq(1L), eq(10L), anyString());
-        verify(notificationService).notifyUser(
+        verify(notificationService).notifyUserAfterCommitSafely(
                 eq(20L), eq(NotificationType.SYSTEM), anyString(), anyString(), eq("REPORT"), eq(89L)
         );
     }

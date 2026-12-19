@@ -31,6 +31,7 @@ const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 const uploading = ref(false)
 const submitting = ref(false)
 const evidences = ref<UploadedEvidence[]>([])
+let uploadSessionSeq = 0
 
 const form = reactive({
   reason: '',
@@ -46,6 +47,8 @@ function revokeAllPreviews() {
 }
 
 function resetForm() {
+  uploadSessionSeq++
+  uploading.value = false
   form.reason = ''
   form.detail = ''
   form.turnstileToken = ''
@@ -62,31 +65,44 @@ watch(
   }
 )
 
-onBeforeUnmount(revokeAllPreviews)
+onBeforeUnmount(() => {
+  uploadSessionSeq++
+  revokeAllPreviews()
+})
 
 async function handleFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  if (!files.length) return
+  if (!files.length || uploading.value || submitting.value) return
   if (evidences.value.length + files.length > 4) {
     ElMessage.warning('最多上传 4 张举报凭证截图')
     return
   }
+  const seq = uploadSessionSeq
   uploading.value = true
   try {
     for (const file of files) {
       const uploaded = await uploadFileDirectly(file, 'PRIVATE_EVIDENCE')
+      if (seq !== uploadSessionSeq) {
+        return
+      }
       evidences.value.push({
         key: uploaded.objectKey,
         previewUrl: URL.createObjectURL(file)
       })
     }
-    ElMessage.success('凭证已加密上传至私有存储桶')
+    if (seq === uploadSessionSeq) {
+      ElMessage.success('凭证已加密上传至私有存储桶')
+    }
   } catch (err: unknown) {
-    ElMessage.error((err as Error)?.message || '凭证上传失败')
+    if (seq !== uploadSessionSeq) return
+    const axiosErr = err as { response?: { data?: { message?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.message || axiosErr?.message || '凭证上传失败')
   } finally {
-    uploading.value = false
+    if (seq === uploadSessionSeq) {
+      uploading.value = false
+    }
   }
 }
 
@@ -99,8 +115,9 @@ function removeEvidence(idx: number) {
 
 async function handleSubmit() {
   if (submitting.value || uploading.value) return
-  if (!form.reason.trim()) {
-    ElMessage.warning('请选择或填写举报原因')
+  const reason = form.reason.trim()
+  if (!reason || reason.length > 64) {
+    ElMessage.warning('请选择或填写 1 至 64 字以内的举报原因')
     return
   }
   if (turnstileEnabled && !form.turnstileToken) {
@@ -112,7 +129,7 @@ async function handleSubmit() {
     await submitReportApi({
       targetType: props.targetType,
       targetId: props.targetId,
-      reason: form.reason.trim(),
+      reason,
       detail: form.detail.trim() || null,
       evidenceKeys: evidences.value.map((e) => e.key),
       turnstileToken: form.turnstileToken || undefined
@@ -135,8 +152,10 @@ async function handleSubmit() {
     :model-value="modelValue"
     :title="targetType === 'ITEM' ? '举报违规商品' : '发起订单纠纷申诉/举报'"
     width="500px"
-    :close-on-click-modal="!submitting"
-    @update:model-value="(val: boolean) => emit('update:modelValue', val)"
+    :show-close="!(submitting || uploading)"
+    :close-on-click-modal="!(submitting || uploading)"
+    :close-on-press-escape="!(submitting || uploading)"
+    @update:model-value="(val: boolean) => { if (!(submitting || uploading)) emit('update:modelValue', val) }"
   >
     <el-alert
       type="info"
@@ -148,7 +167,7 @@ async function handleSubmit() {
     />
 
     <el-form label-position="top">
-      <el-form-item label="举报原因（必选）">
+      <el-form-item label="举报原因（必选，最多 64 字）">
         <el-select v-model="form.reason" placeholder="请选择举报原因" style="width: 100%" allow-create filterable>
           <el-option
             v-for="r in targetType === 'ITEM' ? ITEM_REASONS : ORDER_REASONS"
@@ -174,10 +193,17 @@ async function handleSubmit() {
         <div class="evidence-row">
           <div v-for="(ev, idx) in evidences" :key="ev.key" class="ev-thumb">
             <img :src="ev.previewUrl" alt="evidence" />
-            <button type="button" class="remove-btn" @click="removeEvidence(idx)">×</button>
+            <button type="button" class="remove-btn" :disabled="uploading || submitting" @click="removeEvidence(idx)">×</button>
           </div>
-          <label v-if="evidences.length < 4" class="upload-box">
-            <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden @change="handleFileChange" />
+          <label v-if="evidences.length < 4" class="upload-box" :class="{ disabled: uploading || submitting }">
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              hidden
+              :disabled="uploading || submitting"
+              @change="handleFileChange"
+            />
             <span>{{ uploading ? '上传中...' : '+ 上传凭证' }}</span>
           </label>
         </div>
@@ -187,7 +213,7 @@ async function handleSubmit() {
     </el-form>
 
     <template #footer>
-      <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button :disabled="submitting || uploading" @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="danger" :loading="submitting" :disabled="uploading" @click="handleSubmit">
         提交举报
       </el-button>
@@ -240,7 +266,11 @@ async function handleSubmit() {
   color: #475569;
   cursor: pointer;
 }
-.upload-box:hover {
+.upload-box.disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.upload-box:hover:not(.disabled) {
   border-color: var(--campus-primary);
   color: var(--campus-primary);
 }

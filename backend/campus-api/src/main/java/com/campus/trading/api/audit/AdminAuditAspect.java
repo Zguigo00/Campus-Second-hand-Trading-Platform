@@ -2,6 +2,7 @@ package com.campus.trading.api.audit;
 
 import com.campus.trading.api.security.AuthenticatedUser;
 import com.campus.trading.common.api.Result;
+import com.campus.trading.common.text.TextTruncator;
 import com.campus.trading.domain.audit.AuditLogService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.JoinPoint;
@@ -17,12 +18,19 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 @Aspect
 @Component
 public class AdminAuditAspect {
 
     private static final Logger log = LoggerFactory.getLogger(AdminAuditAspect.class);
+    private static final List<String> SAFE_AUDIT_FIELDS = List.of(
+            "action", "enabled", "faultUserId", "reason", "resolutionNote",
+            "code", "name", "title", "pinned", "published",
+            "offShelvedItems", "cancelledOrders"
+    );
 
     private final AuditLogService auditLogService;
 
@@ -39,9 +47,10 @@ public class AdminAuditAspect {
             }
             String targetId = resolveTargetId(joinPoint, adminAudit, retVal);
             String clientIp = resolveClientIp();
-            String summary = adminAudit.summary().isBlank()
+            String baseSummary = adminAudit.summary().isBlank()
                     ? adminAudit.action() + " " + adminAudit.targetType() + "#" + targetId
                     : adminAudit.summary();
+            String summary = enrichSummary(baseSummary, joinPoint.getArgs(), retVal);
             auditLogService.record(
                     operatorId,
                     adminAudit.action(),
@@ -51,8 +60,58 @@ public class AdminAuditAspect {
                     clientIp
             );
         } catch (Exception ex) {
-            log.warn("Failed to persist admin audit log for {}: {}", adminAudit.action(), ex.getMessage());
+            log.error("Failed to persist admin audit log for {}: {}", adminAudit.action(), ex.getMessage());
         }
+    }
+
+    private String enrichSummary(String baseSummary, Object[] args, Object retVal) {
+        List<String> details = new ArrayList<>();
+        if (args != null) {
+            for (Object arg : args) {
+                if (arg == null || arg instanceof AuthenticatedUser || arg instanceof HttpServletRequest
+                        || arg instanceof Number || arg instanceof String || arg instanceof Boolean) {
+                    continue;
+                }
+                collectSafeFields(arg, details);
+            }
+        }
+        Object payload = retVal instanceof Result<?> r ? r.data() : retVal;
+        if (payload != null && !(payload instanceof Number) && !(payload instanceof String)) {
+            collectSafeFields(payload, details);
+        }
+        if (details.isEmpty()) {
+            return TextTruncator.truncate(baseSummary, 500);
+        }
+        return TextTruncator.truncate(baseSummary + " [" + String.join(", ", details) + "]", 500);
+    }
+
+    private void collectSafeFields(Object target, List<String> details) {
+        for (String field : SAFE_AUDIT_FIELDS) {
+            Object value = invokeAccessor(target, field);
+            if (value != null) {
+                String text = TextTruncator.truncate(String.valueOf(value).trim(), 80);
+                if (!text.isEmpty()) {
+                    String entry = field + "=" + text;
+                    if (!details.contains(entry)) {
+                        details.add(entry);
+                    }
+                }
+            }
+        }
+    }
+
+    private Object invokeAccessor(Object target, String field) {
+        for (String name : new String[]{field, "get" + Character.toUpperCase(field.charAt(0)) + field.substring(1)}) {
+            try {
+                Method m = target.getClass().getMethod(name);
+                if (m.getParameterCount() == 0) {
+                    return m.invoke(target);
+                }
+            } catch (Exception ignored) {
+                // Accessor absent on this type
+            }
+        }
+        return null;
     }
 
     private Long resolveOperatorId() {

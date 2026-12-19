@@ -2,7 +2,10 @@ package com.campus.trading.domain.item;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 public interface ItemMapper extends BaseMapper<ItemEntity> {
 
@@ -47,6 +50,15 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
             """)
     int consumeLockedStockOnComplete(@Param("itemId") Long itemId, @Param("quantity") int quantity);
 
+    @Select("""
+            SELECT id FROM items
+            WHERE seller_id = #{sellerId}
+              AND status IN ('ON_SALE', 'LOCKED')
+            ORDER BY id ASC
+            FOR UPDATE
+            """)
+    List<Long> findActiveItemIdsBySellerForUpdate(@Param("sellerId") Long sellerId);
+
     @Update("""
             UPDATE items
             SET status = 'OFF_SHELF',
@@ -61,7 +73,7 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
             SET status = 'REMOVED',
                 version = version + 1
             WHERE id = #{itemId}
-              AND status <> 'REMOVED'
+              AND status NOT IN ('REMOVED', 'SOLD')
             """)
     int forceRemoveItem(@Param("itemId") Long itemId);
 }

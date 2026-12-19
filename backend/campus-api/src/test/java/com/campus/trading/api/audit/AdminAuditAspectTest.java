@@ -19,6 +19,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 
@@ -49,14 +50,14 @@ class AdminAuditAspectTest {
         factory.addAspect(new AdminAuditAspect(auditLogService));
         DummyAdminTarget proxy = factory.getProxy();
 
-        proxy.toggleCategory(42L);
+        proxy.toggleCategory(42L, new DummyToggleReq(false));
 
         verify(auditLogService).record(
                 eq(1L),
                 eq("TOGGLE_CATEGORY"),
                 eq("CATEGORY"),
                 eq("42"),
-                eq("切换分类启用状态"),
+                contains("enabled=false"),
                 eq("203.0.113.10")
         );
     }
@@ -90,7 +91,7 @@ class AdminAuditAspectTest {
 
     static class DummyAdminTarget {
         @AdminAudit(action = "TOGGLE_CATEGORY", targetType = "CATEGORY", targetIdParam = "id", summary = "切换分类启用状态")
-        public Result<Void> toggleCategory(Long id) {
+        public Result<Void> toggleCategory(Long id, DummyToggleReq req) {
             return Result.ok();
         }
 
@@ -98,6 +99,9 @@ class AdminAuditAspectTest {
         public Result<DummyCreated> createAnnouncement() {
             return Result.ok(new DummyCreated(99L));
         }
+    }
+
+    public record DummyToggleReq(Boolean enabled) {
     }
 
     public record DummyCreated(Long id) {

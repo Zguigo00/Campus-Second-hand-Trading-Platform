@@ -79,8 +79,15 @@ const loadingLogs = ref(false)
 const logPage = ref(1)
 const logTotal = ref(0)
 const auditLogs = ref<AuditLogItem[]>([])
+const mutating = ref(false)
+
+let reportsSeq = 0
+let usersSeq = 0
+let refSeq = 0
+let logsSeq = 0
 
 async function loadReports() {
+  const seq = ++reportsSeq
   loadingReports.value = true
   try {
     const res = await listAdminReportsApi({
@@ -88,12 +95,16 @@ async function loadReports() {
       page: reportPage.value,
       size: 15
     })
+    if (seq !== reportsSeq) return
     reports.value = res.records
     reportTotal.value = res.total
   } catch (err: unknown) {
+    if (seq !== reportsSeq) return
     showErr(err, '加载举报列表失败')
   } finally {
-    loadingReports.value = false
+    if (seq === reportsSeq) {
+      loadingReports.value = false
+    }
   }
 }
 
@@ -123,12 +134,18 @@ async function submitHandleReport() {
     await loadReports()
   } catch (err: unknown) {
     showErr(err, '处置举报失败')
+    const status = (err as { response?: { status?: number } })?.response?.status
+    if (status === 409) {
+      handleDialogVisible.value = false
+      await loadReports()
+    }
   } finally {
     handlingReport.value = false
   }
 }
 
 async function loadUsers() {
+  const seq = ++usersSeq
   loadingUsers.value = true
   try {
     const res = await listAdminUsersApi({
@@ -137,22 +154,33 @@ async function loadUsers() {
       page: userPage.value,
       size: 15
     })
+    if (seq !== usersSeq) return
     users.value = res.records
     userTotal.value = res.total
   } catch (err: unknown) {
+    if (seq !== usersSeq) return
     showErr(err, '加载用户列表失败')
   } finally {
-    loadingUsers.value = false
+    if (seq === usersSeq) {
+      loadingUsers.value = false
+    }
   }
 }
 
 async function handleBanUser(u: AdminUserSummary) {
+  if (mutating.value) return
   try {
     const { value } = await ElMessageBox.prompt(
-      `封禁用户「${u.nickname}」将立即踢下线所有会话、下架其在售商品并自动取消未完成订单回补对端库存，请输入封禁原因：`,
+      `封禁用户「${u.nickname}」将立即踢下线所有会话、下架其在售商品并自动取消未完成订单回补对端库存，请输入封禁原因（最多 200 字）：`,
       '确认封禁用户',
-      { confirmButtonText: '确认封禁', cancelButtonText: '取消', inputPlaceholder: '例如：多次面交放鸽子/发布违规信息' }
+      {
+        confirmButtonText: '确认封禁',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：多次面交放鸽子/发布违规信息',
+        inputValidator: (v) => (!v || v.trim().length <= 200 ? true : '封禁原因不能超过 200 字')
+      }
     )
+    mutating.value = true
     const res = await banUserApi(u.id, value)
     ElMessage.success(`已封禁用户（级联下架 ${res.offShelvedItems} 件商品，取消 ${res.cancelledOrders} 笔订单）`)
     await loadUsers()
@@ -160,16 +188,20 @@ async function handleBanUser(u: AdminUserSummary) {
     if (err !== 'cancel' && err !== 'close') {
       showErr(err, '封禁操作失败')
     }
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleUnbanUser(u: AdminUserSummary) {
+  if (mutating.value) return
   try {
     await ElMessageBox.confirm(
       `解封「${u.nickname}」仅恢复其账号登录权限，此前已下架的商品与已取消订单不会自动恢复，是否继续？`,
       '确认解除封禁',
       { confirmButtonText: '确认解封', cancelButtonText: '取消', type: 'warning' }
     )
+    mutating.value = true
     await unbanUserApi(u.id)
     ElMessage.success('已解除封禁')
     await loadUsers()
@@ -177,10 +209,13 @@ async function handleUnbanUser(u: AdminUserSummary) {
     if (err !== 'cancel' && err !== 'close') {
       showErr(err, '解封失败')
     }
+  } finally {
+    mutating.value = false
   }
 }
 
 async function loadReferences() {
+  const seq = ++refSeq
   loadingRef.value = true
   try {
     const [col, cat, pick, ann] = await Promise.all([
@@ -189,19 +224,24 @@ async function loadReferences() {
       listAdminPickupPointsApi(),
       listAdminAnnouncementsApi()
     ])
+    if (seq !== refSeq) return
     colleges.value = col
     categories.value = cat
     pickupPoints.value = pick
     announcements.value = ann
   } catch (err: unknown) {
+    if (seq !== refSeq) return
     showErr(err, '加载字典与公告失败')
   } finally {
-    loadingRef.value = false
+    if (seq === refSeq) {
+      loadingRef.value = false
+    }
   }
 }
 
 async function handleAddCollege() {
-  if (!newCollege.code.trim() || !newCollege.name.trim()) return
+  if (mutating.value || !newCollege.code.trim() || !newCollege.name.trim()) return
+  mutating.value = true
   try {
     await createCollegeApi({ code: newCollege.code.trim(), name: newCollege.name.trim() })
     newCollege.code = ''
@@ -210,20 +250,27 @@ async function handleAddCollege() {
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '新增学院失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleToggleCollege(row: AdminCollege) {
+  if (mutating.value) return
+  mutating.value = true
   try {
     await toggleCollegeApi(row.id, !row.enabled)
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '更新状态失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleAddCategory() {
-  if (!newCategory.code.trim() || !newCategory.name.trim()) return
+  if (mutating.value || !newCategory.code.trim() || !newCategory.name.trim()) return
+  mutating.value = true
   try {
     await createCategoryApi({ code: newCategory.code.trim(), name: newCategory.name.trim() })
     newCategory.code = ''
@@ -232,20 +279,27 @@ async function handleAddCategory() {
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '新增分类失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleToggleCategory(row: AdminCategory) {
+  if (mutating.value) return
+  mutating.value = true
   try {
     await toggleCategoryApi(row.id, !row.enabled)
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '更新状态失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleAddPickup() {
-  if (!newPickup.name.trim()) return
+  if (mutating.value || !newPickup.name.trim()) return
+  mutating.value = true
   try {
     await createPickupPointApi({
       name: newPickup.name.trim(),
@@ -257,23 +311,31 @@ async function handleAddPickup() {
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '新增自提点失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleTogglePickup(row: AdminPickupPoint) {
+  if (mutating.value) return
+  mutating.value = true
   try {
     await togglePickupPointApi(row.id, !row.enabled)
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '更新状态失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleCreateAnnouncement() {
+  if (mutating.value) return
   if (!newAnnouncement.title.trim() || !newAnnouncement.content.trim()) {
     ElMessage.warning('请填写公告标题和内容')
     return
   }
+  mutating.value = true
   try {
     await createAnnouncementApi({
       title: newAnnouncement.title.trim(),
@@ -288,29 +350,47 @@ async function handleCreateAnnouncement() {
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '发布公告失败')
+  } finally {
+    mutating.value = false
   }
 }
 
 async function handleDeleteAnnouncement(id: number) {
+  if (mutating.value) return
   try {
+    await ElMessageBox.confirm('确定删除该校内公告吗？删除后将立即从首页撤下。', '确认删除公告', {
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    mutating.value = true
     await deleteAnnouncementApi(id)
     ElMessage.success('公告已删除')
     await loadReferences()
   } catch (err: unknown) {
-    showErr(err, '删除公告失败')
+    if (err !== 'cancel' && err !== 'close') {
+      showErr(err, '删除公告失败')
+    }
+  } finally {
+    mutating.value = false
   }
 }
 
 async function loadAuditLogs() {
+  const seq = ++logsSeq
   loadingLogs.value = true
   try {
     const res = await listAuditLogsApi(logPage.value, 20)
+    if (seq !== logsSeq) return
     auditLogs.value = res.records
     logTotal.value = res.total
   } catch (err: unknown) {
+    if (seq !== logsSeq) return
     showErr(err, '加载审计日志失败')
   } finally {
-    loadingLogs.value = false
+    if (seq === logsSeq) {
+      loadingLogs.value = false
+    }
   }
 }
 
@@ -588,7 +668,14 @@ onMounted(loadReports)
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="handleDialogVisible" title="审阅并处置举报" width="480px">
+    <el-dialog
+      v-model="handleDialogVisible"
+      title="审阅并处置举报"
+      width="480px"
+      :show-close="!handlingReport"
+      :close-on-click-modal="!handlingReport"
+      :close-on-press-escape="!handlingReport"
+    >
       <div v-if="selectedReport">
         <p><strong>举报目标：</strong>{{ selectedReport.targetSummary }}</p>
         <p><strong>举报原因：</strong>{{ selectedReport.reason }}</p>
@@ -621,7 +708,7 @@ onMounted(loadReports)
         </el-form>
       </div>
       <template #footer>
-        <el-button @click="handleDialogVisible = false">取消</el-button>
+        <el-button :disabled="handlingReport" @click="handleDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="handlingReport" @click="submitHandleReport">确认执行</el-button>
       </template>
     </el-dialog>
