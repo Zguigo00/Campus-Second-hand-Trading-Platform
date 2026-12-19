@@ -20,6 +20,7 @@ public record UpdateItemRequest(
         @NotNull Long categoryId,
         Long collegeId,
         Long pickupPointId,
+        @Size(max = 100) String pickupLocation,
         @Min(0) @Max(99) Integer stock,
         @Size(max = 9) List<@NotBlank String> imageKeys
 ) { }

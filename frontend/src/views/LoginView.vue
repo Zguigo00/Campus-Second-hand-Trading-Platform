@@ -56,10 +56,10 @@ async function handleSubmit() {
     <el-card shadow="never" class="auth-card">
       <div class="auth-head">
         <h2>欢迎回来</h2>
-        <p>使用学号或学院邮箱登录闲置平台</p>
+        <p>使用学号或校园邮箱登录闲置平台</p>
       </div>
       <el-form label-position="top" @submit.prevent="handleSubmit">
-        <el-form-item label="学号或学院邮箱">
+        <el-form-item label="学号或校园邮箱">
           <el-input v-model="form.account" size="large" placeholder="请输入学号或邮箱" autocomplete="username" />
         </el-form-item>
         <el-form-item label="密码">

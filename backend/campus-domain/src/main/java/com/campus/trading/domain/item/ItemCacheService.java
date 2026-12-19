@@ -73,7 +73,7 @@ public class ItemCacheService implements ItemCacheEvictor {
     }
 
     public static String detailKey(Long itemId) {
-        return "cache:item:detail:" + itemId;
+        return "cache:item:detail:v2:" + itemId;
     }
 
     public Optional<ItemCacheSnapshot> getOrLoad(Long itemId, Supplier<Optional<ItemCacheSnapshot>> loader) {

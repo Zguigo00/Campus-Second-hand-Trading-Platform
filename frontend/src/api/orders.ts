@@ -21,6 +21,7 @@ export interface CreateOrderPayload {
   itemId: number
   quantity: number
   pickupPointId?: number | null
+  pickupLocation?: string | null
   meetupTimeNote?: string | null
 }
 
@@ -39,6 +40,7 @@ export interface OrderSummary {
   totalPrice: number
   status: OrderStatus
   pickupPointId: number | null
+  pickupLocation: string | null
   pickupPointName: string
   confirmExpireAt: string
   meetupExpireAt: string | null
@@ -103,7 +105,7 @@ export async function fetchOrderDetailApi(id: number): Promise<OrderDetail> {
 
 export async function confirmOrderApi(
   id: number,
-  payload: { pickupPointId?: number | null; meetupTimeNote?: string | null }
+  payload: { pickupPointId?: number | null; pickupLocation?: string | null; meetupTimeNote?: string | null }
 ): Promise<OrderDetail> {
   const { data } = await http.post<ApiResult<OrderDetail>>(`/api/orders/${id}/confirm`, payload)
   return data.data

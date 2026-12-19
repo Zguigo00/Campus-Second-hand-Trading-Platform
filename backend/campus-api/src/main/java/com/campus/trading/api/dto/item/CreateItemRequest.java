@@ -20,6 +20,7 @@ public record CreateItemRequest(
         @NotNull Long categoryId,
         Long collegeId,
         Long pickupPointId,
+        @Size(max = 100) String pickupLocation,
         @Min(1) @Max(99) Integer stock,
         @Size(max = 9) List<@NotBlank String> imageKeys,
         String turnstileToken

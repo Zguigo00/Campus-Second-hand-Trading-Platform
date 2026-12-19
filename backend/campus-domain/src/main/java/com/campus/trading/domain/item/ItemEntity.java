@@ -19,6 +19,7 @@ public class ItemEntity {
     private Long categoryId;
     private Long collegeId;
     private Long pickupPointId;
+    private String pickupLocation;
     private String title;
     private String description;
     private BigDecimal price;
@@ -45,6 +46,8 @@ public class ItemEntity {
     public void setCollegeId(Long collegeId) { this.collegeId = collegeId; }
     public Long getPickupPointId() { return pickupPointId; }
     public void setPickupPointId(Long pickupPointId) { this.pickupPointId = pickupPointId; }
+    public String getPickupLocation() { return pickupLocation; }
+    public void setPickupLocation(String pickupLocation) { this.pickupLocation = pickupLocation; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getDescription() { return description; }

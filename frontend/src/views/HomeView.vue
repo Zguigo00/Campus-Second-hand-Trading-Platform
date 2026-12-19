@@ -78,19 +78,8 @@ function resetFilters() {
   loadItems()
 }
 
-function collegeName(id: number | null) {
-  if (!id) return ''
-  return reference.value.colleges.find((c) => c.id === id)?.name || ''
-}
-
-function pickupName(id: number | null) {
-  if (!id) return ''
-  return reference.value.pickupPoints.find((p) => p.id === id)?.name || ''
-}
-
 function itemMetaText(item: ItemSummary) {
-  const parts = [collegeName(item.collegeId), pickupName(item.pickupPointId)].filter(Boolean)
-  return parts.length ? parts.join(' · ') : '私聊约定面交'
+  return item.pickupLocation?.trim() || '私聊约定面交'
 }
 
 onMounted(async () => {
@@ -113,8 +102,8 @@ onMounted(async () => {
 <template>
   <section class="intro-header">
     <div>
-      <h1 class="intro-title">学院闲置广场</h1>
-      <p class="intro-desc">同校闲置好物 · 线上锁单，约定校内自提点当面验货交易</p>
+      <h1 class="intro-title">校园闲置广场</h1>
+      <p class="intro-desc">同校闲置好物 · 线上锁单，约定校内地点当面验货交易</p>
     </div>
     <el-button type="primary" size="large" round @click="router.push({ name: 'publish' })">
       + 发布闲置
@@ -208,7 +197,7 @@ onMounted(async () => {
           </div>
           <div class="meta-row">
             <span class="cond-pill">{{ CONDITION_LABELS[item.itemCondition] }}</span>
-            <span class="meta-text">{{ pickupName(item.pickupPointId) || '私聊约定面交' }}</span>
+            <span class="meta-text">{{ itemMetaText(item) }}</span>
           </div>
         </div>
       </article>

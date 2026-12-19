@@ -72,7 +72,7 @@ onMounted(loadOrders)
       <div class="header-row">
         <div class="title-block">
           <h2>我的订单</h2>
-          <span class="subtitle">无在线支付 · 预订锁单后于校内自提点当面验货交款</span>
+          <span class="subtitle">无在线支付 · 预订锁单后于校内约定地点当面验货交款</span>
         </div>
         <div class="filters">
           <el-radio-group v-model="role" size="small" @change="handleRoleChange">
@@ -123,7 +123,7 @@ onMounted(loadOrders)
             <div class="info">
               <div class="item-title">{{ order.itemTitle }}</div>
               <div class="meta">
-                自提点：{{ order.pickupPointName }} ·
+                面交地点：{{ order.pickupLocation || order.pickupPointName }} ·
                 {{ role === 'BUYER' ? `卖家：${order.sellerNickname}` : `买家：${order.buyerNickname}` }}
               </div>
               <div class="meta">

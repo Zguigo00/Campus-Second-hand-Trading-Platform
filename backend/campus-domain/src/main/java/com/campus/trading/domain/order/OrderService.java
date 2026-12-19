@@ -106,6 +106,7 @@ public class OrderService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "购买数量须在 1 至 99 件之间");
         }
         String sanitizedNote = sanitizeOptionalText(command.meetupTimeNote(), 120, "面交时间备注");
+        String sanitizedPickupLocation = sanitizeOptionalText(command.pickupLocation(), 100, "面交地点");
 
         String lockKey = ITEM_LOCK_PREFIX + command.itemId();
         String lockToken = acquireItemLock(lockKey, command.itemId());
@@ -123,8 +124,21 @@ public class OrderService {
                     throw new BusinessException(ErrorCode.ITEM_OUT_OF_STOCK, "商品库存不足或已下架");
                 }
 
-                Long targetPickupId = command.pickupPointId() != null ? command.pickupPointId() : item.getPickupPointId();
-                validateOptionalPickupPoint(targetPickupId);
+                Long targetPickupId = null;
+                String resolvedPickupLocation = null;
+                if (command.pickupLocation() != null) {
+                    resolvedPickupLocation = sanitizedPickupLocation;
+                } else if (command.pickupPointId() != null) {
+                    PickupPointEntity point = validateOptionalPickupPoint(command.pickupPointId());
+                    targetPickupId = command.pickupPointId();
+                    resolvedPickupLocation = point != null ? point.getName() : null;
+                } else if (item.getPickupLocation() != null && !item.getPickupLocation().isBlank()) {
+                    resolvedPickupLocation = item.getPickupLocation().trim();
+                } else if (item.getPickupPointId() != null) {
+                    targetPickupId = item.getPickupPointId();
+                    PickupPointEntity point = pickupPointMapper.selectById(targetPickupId);
+                    resolvedPickupLocation = point != null ? point.getName() : null;
+                }
 
                 int updated = itemMapper.deductStockForOrder(item.getId(), command.quantity(), item.getVersion());
                 if (updated != 1) {
@@ -146,6 +160,7 @@ public class OrderService {
                 order.setTotalPrice(totalPrice);
                 order.setStatus(OrderStatus.PENDING_CONFIRM.name());
                 order.setPickupPointId(targetPickupId);
+                order.setPickupLocation(resolvedPickupLocation);
                 order.setMeetupTimeNote(sanitizedNote);
                 order.setConfirmExpireAt(confirmExpireAt);
                 order.setVersion(0);
@@ -171,7 +186,18 @@ public class OrderService {
     }
 
     public OrderDetailData confirmOrder(Long sellerId, Long orderId, Long pickupPointId, String meetupTimeNote) {
+        return confirmOrder(sellerId, orderId, pickupPointId, null, meetupTimeNote);
+    }
+
+    public OrderDetailData confirmOrder(
+            Long sellerId,
+            Long orderId,
+            Long pickupPointId,
+            String pickupLocation,
+            String meetupTimeNote
+    ) {
         String sanitizedNote = sanitizeOptionalText(meetupTimeNote, 120, "面交时间备注");
+        String sanitizedPickupLocation = sanitizeOptionalText(pickupLocation, 100, "面交地点");
         transactionTemplate.executeWithoutResult(status -> {
             OrderEntity order = requireOrder(orderId);
             if (!sellerId.equals(order.getSellerId())) {
@@ -185,8 +211,20 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单接单已超时，无法确认");
             }
 
-            Long resolvedPickupId = pickupPointId != null ? pickupPointId : order.getPickupPointId();
-            validateOptionalPickupPoint(resolvedPickupId);
+            Long resolvedPickupId;
+            String resolvedPickupLocation;
+            if (pickupLocation != null) {
+                resolvedPickupId = null;
+                resolvedPickupLocation = sanitizedPickupLocation;
+            } else if (pickupPointId != null) {
+                PickupPointEntity point = validateOptionalPickupPoint(pickupPointId);
+                resolvedPickupId = pickupPointId;
+                resolvedPickupLocation = point != null ? point.getName() : null;
+            } else {
+                resolvedPickupId = order.getPickupPointId();
+                resolvedPickupLocation = order.getPickupLocation();
+            }
+
             String resolvedNote = sanitizedNote != null ? sanitizedNote : order.getMeetupTimeNote();
             LocalDateTime meetupExpireAt = now.plus(orderProperties.getMeetupTimeout());
 
@@ -194,6 +232,7 @@ public class OrderService {
                     orderId,
                     sellerId,
                     resolvedPickupId,
+                    resolvedPickupLocation,
                     resolvedNote,
                     meetupExpireAt,
                     order.getVersion()
@@ -206,7 +245,7 @@ public class OrderService {
                     order.getBuyerId(),
                     NotificationType.ORDER_CONFIRMED,
                     "卖家已确认接单",
-                    "订单 " + order.getOrderNo() + " 卖家已接单，请按约定时间前往校内自提点当面验货交款。",
+                    "订单 " + order.getOrderNo() + " 卖家已接单，请按约定时间前往约定地点当面验货交款。",
                     "ORDER",
                     orderId
             );
@@ -487,7 +526,7 @@ public class OrderService {
             itemIds.add(o.getItemId());
             userIds.add(o.getBuyerId());
             userIds.add(o.getSellerId());
-            if (o.getPickupPointId() != null) {
+            if ((o.getPickupLocation() == null || o.getPickupLocation().isBlank()) && o.getPickupPointId() != null) {
                 pickupIds.add(o.getPickupPointId());
             }
         }
@@ -504,6 +543,7 @@ public class OrderService {
             UserEntity buyer = userMap.get(o.getBuyerId());
             UserEntity seller = userMap.get(o.getSellerId());
             PickupPointEntity pickup = o.getPickupPointId() != null ? pickupMap.get(o.getPickupPointId()) : null;
+            String resolvedLocation = resolveOrderPickupLocation(o, pickup);
             return new OrderSummaryData(
                     o.getId(),
                     o.getOrderNo(),
@@ -519,7 +559,8 @@ public class OrderService {
                     o.getTotalPrice(),
                     OrderStatus.valueOf(o.getStatus()),
                     o.getPickupPointId(),
-                    o.getPickupPointId() == null ? "私聊约定地点" : (pickup != null ? pickup.getName() : "校内自提点"),
+                    resolvedLocation,
+                    resolvedLocation != null ? resolvedLocation : "私聊约定地点",
                     o.getConfirmExpireAt(),
                     o.getMeetupExpireAt(),
                     o.getCancelRequestedBy(),
@@ -613,9 +654,9 @@ public class OrderService {
         }
     }
 
-    private void validateOptionalPickupPoint(Long pickupPointId) {
+    private PickupPointEntity validateOptionalPickupPoint(Long pickupPointId) {
         if (pickupPointId == null) {
-            return;
+            return null;
         }
         if (pickupPointId <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择有效的校内自提点");
@@ -624,6 +665,17 @@ public class OrderService {
         if (point == null || !Boolean.TRUE.equals(point.getEnabled())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "所选校内自提点不可用");
         }
+        return point;
+    }
+
+    private String resolveOrderPickupLocation(OrderEntity order, PickupPointEntity legacyPickup) {
+        if (order.getPickupLocation() != null && !order.getPickupLocation().isBlank()) {
+            return order.getPickupLocation().trim();
+        }
+        if (legacyPickup != null && legacyPickup.getName() != null && !legacyPickup.getName().isBlank()) {
+            return legacyPickup.getName();
+        }
+        return null;
     }
 
     private String sanitizeOptionalText(String raw, int maxLen, String fieldLabel) {
@@ -653,7 +705,10 @@ public class OrderService {
         ItemEntity item = itemMapper.selectById(o.getItemId());
         UserEntity buyer = userMapper.selectById(o.getBuyerId());
         UserEntity seller = userMapper.selectById(o.getSellerId());
-        PickupPointEntity pickup = o.getPickupPointId() != null ? pickupPointMapper.selectById(o.getPickupPointId()) : null;
+        PickupPointEntity pickup = ((o.getPickupLocation() == null || o.getPickupLocation().isBlank()) && o.getPickupPointId() != null)
+                ? pickupPointMapper.selectById(o.getPickupPointId())
+                : null;
+        String resolvedLocation = resolveOrderPickupLocation(o, pickup);
         Map<Long, String> coverMap = loadCoverUrls(Set.of(o.getItemId()));
         OrderStatus status = OrderStatus.valueOf(o.getStatus());
 
@@ -674,7 +729,8 @@ public class OrderService {
                 o.getTotalPrice(),
                 status,
                 o.getPickupPointId(),
-                o.getPickupPointId() == null ? "私聊约定地点" : (pickup != null ? pickup.getName() : "校内自提点"),
+                resolvedLocation,
+                resolvedLocation != null ? resolvedLocation : "私聊约定地点",
                 o.getMeetupTimeNote(),
                 o.getConfirmExpireAt(),
                 o.getMeetupExpireAt(),

@@ -12,6 +12,7 @@ public record ItemDetailData(
         Long categoryId,
         Long collegeId,
         Long pickupPointId,
+        String pickupLocation,
         String title,
         String description,
         BigDecimal price,

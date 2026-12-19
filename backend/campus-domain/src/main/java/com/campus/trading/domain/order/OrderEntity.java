@@ -22,6 +22,7 @@ public class OrderEntity {
     private BigDecimal totalPrice;
     private String status;
     private Long pickupPointId;
+    private String pickupLocation;
     private String meetupTimeNote;
     private LocalDateTime confirmExpireAt;
     private LocalDateTime meetupExpireAt;
@@ -113,6 +114,14 @@ public class OrderEntity {
 
     public void setPickupPointId(Long pickupPointId) {
         this.pickupPointId = pickupPointId;
+    }
+
+    public String getPickupLocation() {
+        return pickupLocation;
+    }
+
+    public void setPickupLocation(String pickupLocation) {
+        this.pickupLocation = pickupLocation;
     }
 
     public String getMeetupTimeNote() {

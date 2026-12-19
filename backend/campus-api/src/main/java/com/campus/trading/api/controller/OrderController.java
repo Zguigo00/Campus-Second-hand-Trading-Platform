@@ -57,6 +57,7 @@ public class OrderController {
                         request.itemId(),
                         request.resolvedQuantity(),
                         request.pickupPointId(),
+                        request.pickupLocation(),
                         request.meetupTimeNote()
                 )
         );
@@ -89,8 +90,9 @@ public class OrderController {
             @Valid @RequestBody(required = false) ConfirmOrderRequest request
     ) {
         Long pickupPointId = request != null ? request.pickupPointId() : null;
+        String pickupLocation = request != null ? request.pickupLocation() : null;
         String meetupTimeNote = request != null ? request.meetupTimeNote() : null;
-        return Result.ok(orderService.confirmOrder(principal.userId(), id, pickupPointId, meetupTimeNote));
+        return Result.ok(orderService.confirmOrder(principal.userId(), id, pickupPointId, pickupLocation, meetupTimeNote));
     }
 
     @PostMapping("/{id:\\d+}/cancel")

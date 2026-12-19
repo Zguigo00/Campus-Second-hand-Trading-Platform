@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -229,16 +230,67 @@ class OrderServiceTest {
     }
 
     @Test
+    void placeOrderSupportsCustomPickupLocationAndInheritsItemLocation() {
+        ItemEntity item = onSaleItem(102L, 10L, 2, 0);
+        item.setPickupPointId(null);
+        item.setPickupLocation("二食堂门口");
+        when(distributedLock.tryLock(eq("lock:item:102"), any(Duration.class)))
+                .thenReturn(Optional.of("tok-custom-1"), Optional.of("tok-custom-2"));
+        when(itemMapper.selectById(102L)).thenReturn(item);
+        when(itemMapper.deductStockForOrder(102L, 1, 0)).thenReturn(1);
+        doAnswer(inv -> {
+            OrderEntity e = inv.getArgument(0);
+            e.setId(504L);
+            return 1;
+        }).when(orderMapper).insert(any(OrderEntity.class));
+
+        // 1) Buyer specifies custom pickupLocation -> overrides item's pickupLocation
+        OrderDetailData overridden = orderService.placeOrder(
+                20L, new PlaceOrderCommand(102L, 1, null, "  东区宿舍 3 号楼下  ", "晚自习后")
+        );
+        assertThat(overridden.pickupLocation()).isEqualTo("东区宿舍 3 号楼下");
+        assertThat(overridden.pickupPointName()).isEqualTo("东区宿舍 3 号楼下");
+
+        // 2) Buyer omits pickupLocation (null) -> inherits item's pickupLocation
+        OrderDetailData inherited = orderService.placeOrder(
+                20L, new PlaceOrderCommand(102L, 1, null, null, null)
+        );
+        assertThat(inherited.pickupLocation()).isEqualTo("二食堂门口");
+        assertThat(inherited.pickupPointName()).isEqualTo("二食堂门口");
+        verify(pickupPointMapper, never()).selectById(any());
+
+        // 3) Buyer explicitly clears pickupLocation ("") -> does not inherit item's location
+        when(distributedLock.tryLock(eq("lock:item:102"), any(Duration.class))).thenReturn(Optional.of("tok-custom-3"));
+        OrderDetailData cleared = orderService.placeOrder(
+                20L, new PlaceOrderCommand(102L, 1, null, "   ", null)
+        );
+        assertThat(cleared.pickupLocation()).isNull();
+        assertThat(cleared.pickupPointName()).isEqualTo("私聊约定地点");
+
+        // 4) Sensitive word in custom pickupLocation -> BAD_REQUEST before locking
+        assertThatThrownBy(() -> orderService.placeOrder(
+                20L, new PlaceOrderCommand(102L, 1, null, "北门刷单点", null)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+    }
+
+    @Test
     void confirmOrderTransitionsToMeetupPendingAndSchedulesMeetupTimeout() {
         OrderEntity pending = pendingOrder(600L, 100L, 20L, 10L, 1);
         OrderEntity confirmed = meetupOrder(600L, 100L, 20L, 10L, 1);
+        confirmed.setPickupPointId(null);
+        confirmed.setPickupLocation("西操场看台");
         when(orderMapper.selectById(600L)).thenReturn(pending, confirmed);
         when(itemMapper.selectById(100L)).thenReturn(onSaleItem(100L, 10L, 0, 1));
-        when(orderMapper.confirmOrder(eq(600L), eq(10L), eq(1L), eq("周三中午12点"), any(LocalDateTime.class), eq(0)))
+        when(orderMapper.confirmOrder(eq(600L), eq(10L), isNull(), eq("西操场看台"), eq("周三中午12点"), any(LocalDateTime.class), eq(0)))
                 .thenReturn(1);
 
-        OrderDetailData sellerView = orderService.confirmOrder(10L, 600L, 1L, "周三中午12点");
+        OrderDetailData sellerView = orderService.confirmOrder(10L, 600L, null, "  西操场看台  ", "周三中午12点");
         assertThat(sellerView.status()).isEqualTo(OrderStatus.MEETUP_PENDING);
+        assertThat(sellerView.pickupLocation()).isEqualTo("西操场看台");
+        assertThat(sellerView.pickupPointName()).isEqualTo("西操场看台");
 
         ArgumentCaptor<OutboxEventEntity> outboxCap = ArgumentCaptor.forClass(OutboxEventEntity.class);
         verify(outboxEventMapper).insert(outboxCap.capture());

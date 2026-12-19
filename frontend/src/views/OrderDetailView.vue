@@ -15,7 +15,6 @@ import {
   type OrderDetail
 } from '@/api/orders'
 import { openChatSessionApi } from '@/api/chat'
-import { fetchBootstrapReference, type PickupPointItem } from '@/api/reference'
 import {
   createOrderReviewApi,
   listOrderReviewsApi,
@@ -33,10 +32,9 @@ const auth = useAuthStore()
 const loading = ref(false)
 const submitting = ref(false)
 const order = ref<OrderDetail | null>(null)
-const pickupPoints = ref<PickupPointItem[]>([])
 
 const confirmDialogVisible = ref(false)
-const confirmPickupPointId = ref<number | null>(null)
+const confirmPickupLocation = ref('')
 const confirmMeetupNote = ref('')
 const reportDialogVisible = ref(false)
 
@@ -86,13 +84,9 @@ async function loadOrder() {
   const reqSeq = ++orderLoadSeq
   loading.value = true
   try {
-    const [detail, refData] = await Promise.all([
-      fetchOrderDetailApi(id),
-      fetchBootstrapReference().catch(() => ({ colleges: [], categories: [], pickupPoints: [] }))
-    ])
+    const detail = await fetchOrderDetailApi(id)
     if (reqSeq !== orderLoadSeq) return
     order.value = detail
-    pickupPoints.value = refData.pickupPoints
     if (detail.status === 'COMPLETED') {
       void loadReviews(detail.id)
     } else {
@@ -112,7 +106,7 @@ async function loadOrder() {
 
 function openConfirmDialog() {
   if (!order.value) return
-  confirmPickupPointId.value = order.value.pickupPointId
+  confirmPickupLocation.value = order.value.pickupLocation || ''
   confirmMeetupNote.value = order.value.meetupTimeNote || ''
   confirmDialogVisible.value = true
 }
@@ -122,7 +116,7 @@ async function handleSellerConfirm() {
   submitting.value = true
   try {
     order.value = await confirmOrderApi(order.value.id, {
-      pickupPointId: typeof confirmPickupPointId.value === 'number' ? confirmPickupPointId.value : null,
+      pickupLocation: confirmPickupLocation.value.trim(),
       meetupTimeNote: confirmMeetupNote.value.trim() || null
     })
     confirmDialogVisible.value = false
@@ -429,7 +423,7 @@ onMounted(loadOrder)
         <el-descriptions-item label="卖家">
           {{ order.sellerNickname }}（信用分 {{ order.sellerCreditScore }}）
         </el-descriptions-item>
-        <el-descriptions-item label="校内自提点">{{ order.pickupPointName }}</el-descriptions-item>
+        <el-descriptions-item label="面交地点">{{ order.pickupLocation || order.pickupPointName }}</el-descriptions-item>
         <el-descriptions-item label="约定面交时间备注">{{ order.meetupTimeNote || '双方私聊/线下面谈' }}</el-descriptions-item>
         <el-descriptions-item label="下单时间">{{ formatDateTime(order.createdAt) }}</el-descriptions-item>
         <el-descriptions-item v-if="order.status === 'PENDING_CONFIRM'" label="卖家接单截止">
@@ -533,10 +527,14 @@ onMounted(loadOrder)
 
     <el-dialog v-model="confirmDialogVisible" title="确认接单并约定面交" width="440px">
       <el-form label-position="top">
-        <el-form-item label="确认校内自提点（选填）">
-          <el-select v-model="confirmPickupPointId" clearable placeholder="不选则私聊约定面交地点" style="width: 100%">
-            <el-option v-for="p in pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
+        <el-form-item label="确认面交地点（选填）">
+          <el-input
+            v-model="confirmPickupLocation"
+            maxlength="100"
+            show-word-limit
+            clearable
+            placeholder="例如：图书馆南门、宿舍楼下（不填则私聊约定）"
+          />
         </el-form-item>
         <el-form-item label="约定面交时间备注（选填）">
           <el-input

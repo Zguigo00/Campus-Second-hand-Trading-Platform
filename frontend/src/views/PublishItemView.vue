@@ -45,8 +45,7 @@ const form = reactive({
   originalPrice: undefined as number | undefined,
   itemCondition: 'LIKE_NEW' as ItemCondition,
   categoryId: undefined as number | undefined,
-  collegeId: undefined as number | undefined,
-  pickupPointId: undefined as number | undefined,
+  pickupLocation: '',
   stock: 1,
   turnstileToken: ''
 })
@@ -107,8 +106,7 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
-    const resolvedCollegeId = typeof form.collegeId === 'number' ? form.collegeId : null
-    const resolvedPickupPointId = typeof form.pickupPointId === 'number' ? form.pickupPointId : null
+    const resolvedPickupLocation = form.pickupLocation.trim() || null
     const resolvedStock = typeof form.stock === 'number' ? form.stock : 1
 
     if (isEditMode.value && editId.value) {
@@ -119,8 +117,7 @@ async function handleSubmit() {
         originalPrice: form.originalPrice ?? null,
         itemCondition: form.itemCondition,
         categoryId: form.categoryId,
-        collegeId: resolvedCollegeId,
-        pickupPointId: resolvedPickupPointId,
+        pickupLocation: resolvedPickupLocation,
         stock: resolvedStock,
         imageKeys: images.value.map((i) => i.key)
       })
@@ -134,8 +131,7 @@ async function handleSubmit() {
         originalPrice: form.originalPrice ?? null,
         itemCondition: form.itemCondition,
         categoryId: form.categoryId,
-        collegeId: resolvedCollegeId,
-        pickupPointId: resolvedPickupPointId,
+        pickupLocation: resolvedPickupLocation,
         stock: resolvedStock,
         imageKeys: images.value.map((i) => i.key),
         turnstileToken: form.turnstileToken || undefined
@@ -170,8 +166,7 @@ onMounted(async () => {
       form.originalPrice = detail.originalPrice ?? undefined
       form.itemCondition = detail.itemCondition
       form.categoryId = detail.categoryId
-      form.collegeId = detail.collegeId ?? undefined
-      form.pickupPointId = detail.pickupPointId ?? undefined
+      form.pickupLocation = detail.pickupLocation ?? ''
       form.stock = detail.stock
       initialStock.value = detail.stock
       lockedStock.value = detail.lockedStock
@@ -226,32 +221,29 @@ onMounted(async () => {
       </el-row>
 
       <el-row :gutter="16">
-        <el-col :xs="24" :sm="6">
+        <el-col :xs="24" :sm="8">
           <el-form-item label="分类" required>
             <el-select v-model="form.categoryId" placeholder="选择分类" :disabled="isPartiallyLocked" style="width: 100%">
               <el-option v-for="c in reference.categories" :key="c.id" :label="c.name" :value="c.id" />
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :xs="24" :sm="6">
+        <el-col :xs="24" :sm="8">
           <el-form-item label="商品成色">
             <el-select v-model="form.itemCondition" :disabled="isPartiallyLocked" style="width: 100%">
               <el-option v-for="[k, label] in conditionOptions" :key="k" :label="label" :value="k" />
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :xs="24" :sm="6">
-          <el-form-item label="所属学院（可选）">
-            <el-select v-model="form.collegeId" clearable placeholder="选填" :disabled="isPartiallyLocked" style="width: 100%">
-              <el-option v-for="c in reference.colleges" :key="c.id" :label="c.name" :value="c.id" />
-            </el-select>
-          </el-form-item>
-        </el-col>
-        <el-col :xs="24" :sm="6">
-          <el-form-item label="校内自提点（可选）">
-            <el-select v-model="form.pickupPointId" clearable placeholder="不选则私聊约定" :disabled="isPartiallyLocked" style="width: 100%">
-              <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
-            </el-select>
+        <el-col :xs="24" :sm="8">
+          <el-form-item label="面交地点（可选）">
+            <el-input
+              v-model="form.pickupLocation"
+              maxlength="100"
+              clearable
+              placeholder="如：图书馆南门、宿舍楼下（不填则私聊约定）"
+              :disabled="isPartiallyLocked"
+            />
           </el-form-item>
         </el-col>
       </el-row>

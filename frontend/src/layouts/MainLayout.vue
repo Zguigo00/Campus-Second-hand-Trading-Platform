@@ -74,7 +74,7 @@ async function handleLogout() {
               <rect x="8.5" y="8.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" />
             </svg>
           </span>
-          <span class="brand-title">学院闲置</span>
+          <span class="brand-title">校园闲置</span>
         </router-link>
 
         <nav class="nav-links">
@@ -127,9 +127,9 @@ async function handleLogout() {
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span>学院二手交易平台</span>
+        <span>校园二手交易平台</span>
         <span class="footer-dot">·</span>
-        <span>线上锁单 · 校内自提当面验货</span>
+        <span>线上锁单 · 校内当面验货</span>
       </div>
     </footer>
   </div>

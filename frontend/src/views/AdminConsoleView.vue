@@ -5,24 +5,16 @@ import {
   banUserApi,
   createAnnouncementApi,
   createCategoryApi,
-  createCollegeApi,
-  createPickupPointApi,
   deleteAnnouncementApi,
   handleAdminReportApi,
   listAdminAnnouncementsApi,
   listAdminCategoriesApi,
-  listAdminCollegesApi,
-  listAdminPickupPointsApi,
   listAdminReportsApi,
   listAdminUsersApi,
   listAuditLogsApi,
   toggleCategoryApi,
-  toggleCollegeApi,
-  togglePickupPointApi,
   unbanUserApi,
   type AdminCategory,
-  type AdminCollege,
-  type AdminPickupPoint,
   type AdminUserSummary,
   type AuditLogItem
 } from '@/api/admin'
@@ -64,14 +56,10 @@ const users = ref<AdminUserSummary[]>([])
 
 // Reference & Announcements state
 const loadingRef = ref(false)
-const colleges = ref<AdminCollege[]>([])
 const categories = ref<AdminCategory[]>([])
-const pickupPoints = ref<AdminPickupPoint[]>([])
 const announcements = ref<AnnouncementItem[]>([])
 
-const newCollege = reactive({ code: '', name: '' })
 const newCategory = reactive({ code: '', name: '' })
-const newPickup = reactive({ name: '', locationDesc: '' })
 const newAnnouncement = reactive({ title: '', content: '', pinned: false })
 
 // Audit logs state
@@ -218,53 +206,20 @@ async function loadReferences() {
   const seq = ++refSeq
   loadingRef.value = true
   try {
-    const [col, cat, pick, ann] = await Promise.all([
-      listAdminCollegesApi(),
+    const [cat, ann] = await Promise.all([
       listAdminCategoriesApi(),
-      listAdminPickupPointsApi(),
       listAdminAnnouncementsApi()
     ])
     if (seq !== refSeq) return
-    colleges.value = col
     categories.value = cat
-    pickupPoints.value = pick
     announcements.value = ann
   } catch (err: unknown) {
     if (seq !== refSeq) return
-    showErr(err, '加载字典与公告失败')
+    showErr(err, '加载分类与公告失败')
   } finally {
     if (seq === refSeq) {
       loadingRef.value = false
     }
-  }
-}
-
-async function handleAddCollege() {
-  if (mutating.value || !newCollege.code.trim() || !newCollege.name.trim()) return
-  mutating.value = true
-  try {
-    await createCollegeApi({ code: newCollege.code.trim(), name: newCollege.name.trim() })
-    newCollege.code = ''
-    newCollege.name = ''
-    ElMessage.success('已新增学院')
-    await loadReferences()
-  } catch (err: unknown) {
-    showErr(err, '新增学院失败')
-  } finally {
-    mutating.value = false
-  }
-}
-
-async function handleToggleCollege(row: AdminCollege) {
-  if (mutating.value) return
-  mutating.value = true
-  try {
-    await toggleCollegeApi(row.id, !row.enabled)
-    await loadReferences()
-  } catch (err: unknown) {
-    showErr(err, '更新状态失败')
-  } finally {
-    mutating.value = false
   }
 }
 
@@ -289,38 +244,6 @@ async function handleToggleCategory(row: AdminCategory) {
   mutating.value = true
   try {
     await toggleCategoryApi(row.id, !row.enabled)
-    await loadReferences()
-  } catch (err: unknown) {
-    showErr(err, '更新状态失败')
-  } finally {
-    mutating.value = false
-  }
-}
-
-async function handleAddPickup() {
-  if (mutating.value || !newPickup.name.trim()) return
-  mutating.value = true
-  try {
-    await createPickupPointApi({
-      name: newPickup.name.trim(),
-      locationDesc: newPickup.locationDesc.trim() || null
-    })
-    newPickup.name = ''
-    newPickup.locationDesc = ''
-    ElMessage.success('已新增自提点')
-    await loadReferences()
-  } catch (err: unknown) {
-    showErr(err, '新增自提点失败')
-  } finally {
-    mutating.value = false
-  }
-}
-
-async function handleTogglePickup(row: AdminPickupPoint) {
-  if (mutating.value) return
-  mutating.value = true
-  try {
-    await togglePickupPointApi(row.id, !row.enabled)
     await loadReferences()
   } catch (err: unknown) {
     showErr(err, '更新状态失败')
@@ -413,7 +336,7 @@ onMounted(loadReports)
   <el-card shadow="never">
     <div class="console-header">
       <div>
-        <h2 class="title">学院二手平台治理后台</h2>
+        <h2 class="title">校园二手平台治理后台</h2>
         <span class="subtitle">所有管理员写操作均通过 Spring AOP 自动落库审计日志</span>
       </div>
     </div>
@@ -567,8 +490,8 @@ onMounted(loadReports)
         </div>
       </el-tab-pane>
 
-      <!-- 3. 公告与校内基础字典 -->
-      <el-tab-pane label="公告与基础字典" name="reference">
+      <!-- 3. 公告与商品分类 -->
+      <el-tab-pane label="公告与商品分类" name="reference">
         <div v-loading="loadingRef" class="ref-sections">
           <section class="ref-box">
             <h4>校内公告发布</h4>
@@ -592,51 +515,18 @@ onMounted(loadReports)
             </el-table>
           </section>
 
-          <el-row :gutter="16">
-            <el-col :xs="24" :md="8">
-              <section class="ref-box">
-                <h4>学院列表</h4>
-                <div class="inline-form">
-                  <el-input v-model="newCollege.code" size="small" placeholder="编码" style="width: 85px" />
-                  <el-input v-model="newCollege.name" size="small" placeholder="学院名" />
-                  <el-button size="small" type="primary" @click="handleAddCollege">添加</el-button>
-                </div>
-                <div v-for="c in colleges" :key="c.id" class="dict-row">
-                  <span>{{ c.name }} <small class="muted">({{ c.code }})</small></span>
-                  <el-switch :model-value="c.enabled" size="small" @change="handleToggleCollege(c)" />
-                </div>
-              </section>
-            </el-col>
-
-            <el-col :xs="24" :md="8">
-              <section class="ref-box">
-                <h4>商品分类</h4>
-                <div class="inline-form">
-                  <el-input v-model="newCategory.code" size="small" placeholder="编码" style="width: 85px" />
-                  <el-input v-model="newCategory.name" size="small" placeholder="分类名" />
-                  <el-button size="small" type="primary" @click="handleAddCategory">添加</el-button>
-                </div>
-                <div v-for="c in categories" :key="c.id" class="dict-row">
-                  <span>{{ c.name }} <small class="muted">({{ c.code }})</small></span>
-                  <el-switch :model-value="c.enabled" size="small" @change="handleToggleCategory(c)" />
-                </div>
-              </section>
-            </el-col>
-
-            <el-col :xs="24" :md="8">
-              <section class="ref-box">
-                <h4>校内自提点</h4>
-                <div class="inline-form">
-                  <el-input v-model="newPickup.name" size="small" placeholder="自提点名称" />
-                  <el-button size="small" type="primary" @click="handleAddPickup">添加</el-button>
-                </div>
-                <div v-for="p in pickupPoints" :key="p.id" class="dict-row">
-                  <span>{{ p.name }}</span>
-                  <el-switch :model-value="p.enabled" size="small" @change="handleTogglePickup(p)" />
-                </div>
-              </section>
-            </el-col>
-          </el-row>
+          <section class="ref-box">
+            <h4>商品分类</h4>
+            <div class="inline-form">
+              <el-input v-model="newCategory.code" size="small" placeholder="编码" style="width: 110px" />
+              <el-input v-model="newCategory.name" size="small" placeholder="分类名" style="max-width: 240px" />
+              <el-button size="small" type="primary" @click="handleAddCategory">添加</el-button>
+            </div>
+            <div v-for="c in categories" :key="c.id" class="dict-row">
+              <span>{{ c.name }} <small class="muted">({{ c.code }})</small></span>
+              <el-switch :model-value="c.enabled" size="small" @change="handleToggleCategory(c)" />
+            </div>
+          </section>
         </div>
       </el-tab-pane>
 

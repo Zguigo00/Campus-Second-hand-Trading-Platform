@@ -18,6 +18,7 @@ public record OrderSummaryData(
         BigDecimal totalPrice,
         OrderStatus status,
         Long pickupPointId,
+        String pickupLocation,
         String pickupPointName,
         LocalDateTime confirmExpireAt,
         LocalDateTime meetupExpireAt,

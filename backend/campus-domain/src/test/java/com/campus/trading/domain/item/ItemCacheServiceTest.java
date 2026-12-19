@@ -162,7 +162,7 @@ class ItemCacheServiceTest {
     private ItemCacheSnapshot sampleSnapshot(Long id, ItemStatus status) {
         return new ItemCacheSnapshot(
                 id, 10L, "张三", 100,
-                1L, 1L, 1L,
+                1L, 1L, 1L, "图书馆南门",
                 "数据结构教材", "九成新", new BigDecimal("22.00"), new BigDecimal("49.00"),
                 ItemCondition.LIKE_NEW, status, 1, 0, 15L,
                 List.of("items/10/202612/a.jpg"),

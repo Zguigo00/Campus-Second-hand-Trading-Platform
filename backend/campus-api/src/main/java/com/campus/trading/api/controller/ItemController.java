@@ -103,6 +103,7 @@ public class ItemController {
                         request.categoryId(),
                         request.collegeId(),
                         request.pickupPointId(),
+                        request.pickupLocation(),
                         request.stock(),
                         request.imageKeys(),
                         request.turnstileToken()
@@ -129,6 +130,7 @@ public class ItemController {
                         request.categoryId(),
                         request.collegeId(),
                         request.pickupPointId(),
+                        request.pickupLocation(),
                         request.stock(),
                         request.imageKeys()
                 )

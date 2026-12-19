@@ -81,7 +81,7 @@ class ItemControllerSecurityTest {
         when(itemQueryService.searchItems(any())).thenReturn(new PageResult<>(List.of(), 0, 1, 12));
         when(itemQueryService.listHotItems(8)).thenReturn(List.of());
         when(itemQueryService.getItemDetail(eq(10L), eq(null), eq(false))).thenReturn(
-                new ItemDetailData(10L, 1L, "同学A", 100, 1L, 1L, 1L, "高数", "书",
+                new ItemDetailData(10L, 1L, "同学A", 100, 1L, 1L, 1L, "图书馆南门", "高数", "书",
                         new BigDecimal("19.90"), null, ItemCondition.GOOD, ItemStatus.ON_SALE,
                         1, 0, 5L, List.of("items/1/a.jpg"), List.of("https://img.example.com/items/1/a.jpg"),
                         LocalDateTime.now(), LocalDateTime.now())
@@ -110,7 +110,7 @@ class ItemControllerSecurityTest {
         when(authService.isAccessTokenValid(eq(10L), any())).thenReturn(true);
         String token = jwtTokenProvider.generateAccessToken(10L, "STUDENT");
         when(itemService.createItem(eq(10L), any())).thenReturn(
-                new ItemDetailData(11L, 10L, "同学A", 100, 2L, null, null, "二手台灯", "",
+                new ItemDetailData(11L, 10L, "同学A", 100, 2L, null, null, "东区宿舍楼下", "二手台灯", "",
                         new BigDecimal("15.00"), null, ItemCondition.LIKE_NEW, ItemStatus.ON_SALE,
                         1, 0, 0L, List.of(), List.of(),
                         LocalDateTime.now(), LocalDateTime.now())
@@ -119,10 +119,11 @@ class ItemControllerSecurityTest {
         mockMvc.perform(post("/api/items")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"二手台灯\",\"price\":15.00,\"categoryId\":2}"))
+                        .content("{\"title\":\"二手台灯\",\"price\":15.00,\"categoryId\":2,\"pickupLocation\":\"东区宿舍楼下\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(11))
-                .andExpect(jsonPath("$.data.title").value("二手台灯"));
+                .andExpect(jsonPath("$.data.title").value("二手台灯"))
+                .andExpect(jsonPath("$.data.pickupLocation").value("东区宿舍楼下"));
     }
 
     @TestConfiguration

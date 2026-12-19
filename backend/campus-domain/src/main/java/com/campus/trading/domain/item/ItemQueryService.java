@@ -68,6 +68,7 @@ public class ItemQueryService {
                 snapshot.categoryId(),
                 snapshot.collegeId(),
                 snapshot.pickupPointId(),
+                snapshot.pickupLocation(),
                 snapshot.title(),
                 snapshot.description(),
                 snapshot.price(),
@@ -178,6 +179,7 @@ public class ItemQueryService {
                 item.getCategoryId(),
                 item.getCollegeId(),
                 item.getPickupPointId(),
+                item.getPickupLocation(),
                 item.getTitle(),
                 item.getDescription(),
                 item.getPrice(),
@@ -198,7 +200,7 @@ public class ItemQueryService {
                 ? storageService.buildPublicUrl(e.getCoverImageKey())
                 : null;
         return new ItemSummaryData(
-                e.getId(), e.getSellerId(), e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(),
+                e.getId(), e.getSellerId(), e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(), e.getPickupLocation(),
                 e.getTitle(), e.getPrice(), e.getOriginalPrice(), e.getItemCondition(), e.getStatus(),
                 e.getStock(), e.getLockedStock(), e.getViewCount(), coverUrl, e.getCreatedAt()
         );

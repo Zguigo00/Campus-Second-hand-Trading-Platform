@@ -60,7 +60,7 @@ class ItemServiceWriteTest {
         lenient().when(storageService.buildPublicUrl(any())).thenAnswer(inv -> "https://img.example.com/" + inv.getArgument(0));
         lenient().when(itemMapper.updateById(any(ItemEntity.class))).thenReturn(1);
         lenient().when(itemMapper.updateEditableFields(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
         )).thenReturn(1);
         itemService = new ItemService(
                 itemMapper,
@@ -80,12 +80,27 @@ class ItemServiceWriteTest {
                 new BigDecimal("25.00"),
                 null,
                 ItemCondition.GOOD,
-                1L, 1L, 1L, 1,
+                1L, 1L, 1L, null, 1,
                 List.of("items/10/202612/a.jpg"),
                 "tok"
         );
 
         assertThatThrownBy(() -> itemService.createItem(10L, cmd))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        ItemService.CreateItemCommand badPickup = new ItemService.CreateItemCommand(
+                "正常教材",
+                "描述正常",
+                new BigDecimal("25.00"),
+                null,
+                ItemCondition.GOOD,
+                1L, null, null, "三食堂门口代考交易", 1,
+                List.of(),
+                "tok"
+        );
+        assertThatThrownBy(() -> itemService.createItem(10L, badPickup))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
@@ -107,7 +122,7 @@ class ItemServiceWriteTest {
                 new BigDecimal("28.50"),
                 new BigDecimal("58.00"),
                 ItemCondition.LIKE_NEW,
-                1L, 1L, 1L, 2,
+                1L, null, null, "  图书馆南门台阶  ", 2,
                 List.of("items/10/202612/cover.jpg", "items/10/202612/inner.jpg"),
                 "turnstile-tok"
         );
@@ -122,11 +137,13 @@ class ItemServiceWriteTest {
         verify(itemMapper).insert(captor.capture());
         assertThat(captor.getValue().getStatus()).isEqualTo(ItemStatus.ON_SALE);
         assertThat(captor.getValue().getLockedStock()).isZero();
+        assertThat(captor.getValue().getPickupLocation()).isEqualTo("图书馆南门台阶");
         assertThat(captor.getValue().getCoverImageKey()).isEqualTo("items/10/202612/cover.jpg");
         verify(itemImageMapper, times(2)).insert(any(ItemImageEntity.class));
         verify(cacheEvictor).evictItemAfterCommit(501L);
 
         assertThat(created.id()).isEqualTo(501L);
+        assertThat(created.pickupLocation()).isEqualTo("图书馆南门台阶");
         assertThat(created.imageUrls()).containsExactly(
                 "https://img.example.com/items/10/202612/cover.jpg",
                 "https://img.example.com/items/10/202612/inner.jpg"
@@ -150,6 +167,7 @@ class ItemServiceWriteTest {
                 2L,
                 null,
                 null,
+                "   ",
                 null,
                 null,
                 "turnstile-tok"
@@ -164,6 +182,7 @@ class ItemServiceWriteTest {
         assertThat(captor.getValue().getStock()).isEqualTo(1);
         assertThat(captor.getValue().getCollegeId()).isNull();
         assertThat(captor.getValue().getPickupPointId()).isNull();
+        assertThat(captor.getValue().getPickupLocation()).isNull();
         assertThat(captor.getValue().getCoverImageKey()).isNull();
         verify(itemImageMapper, never()).insert(any(ItemImageEntity.class));
         assertThat(created.id()).isEqualTo(502L);
@@ -171,6 +190,7 @@ class ItemServiceWriteTest {
         assertThat(created.imageUrls()).isEmpty();
         assertThat(created.collegeId()).isNull();
         assertThat(created.pickupPointId()).isNull();
+        assertThat(created.pickupLocation()).isNull();
     }
 
     @Test
@@ -180,7 +200,7 @@ class ItemServiceWriteTest {
 
         ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
                 "新标题", "新描述", new BigDecimal("30.00"), null,
-                ItemCondition.GOOD, 1L, 1L, 1L, 1, List.of("items/99/202612/x.jpg")
+                ItemCondition.GOOD, 1L, 1L, 1L, "南门", 1, List.of("items/99/202612/x.jpg")
         );
 
         assertThatThrownBy(() -> itemService.updateItem(99L, 601L, cmd))
@@ -199,9 +219,20 @@ class ItemServiceWriteTest {
         ItemService.UpdateItemCommand priceChange = new ItemService.UpdateItemCommand(
                 partiallyLocked.getTitle(), partiallyLocked.getDescription(), new BigDecimal("99.00"), partiallyLocked.getOriginalPrice(),
                 partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
-                partiallyLocked.getPickupPointId(), 1, List.of("items/10/202612/1.jpg")
+                partiallyLocked.getPickupPointId(), partiallyLocked.getPickupLocation(), 1, List.of("items/10/202612/1.jpg")
         );
         assertThatThrownBy(() -> itemService.updateItem(10L, 701L, priceChange))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        // Changing custom pickupLocation while locked_stock > 0 -> CONFLICT
+        ItemService.UpdateItemCommand pickupChange = new ItemService.UpdateItemCommand(
+                partiallyLocked.getTitle(), partiallyLocked.getDescription(), partiallyLocked.getPrice(), partiallyLocked.getOriginalPrice(),
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), null,
+                null, "改为西区大门", 1, List.of("items/10/202612/1.jpg")
+        );
+        assertThatThrownBy(() -> itemService.updateItem(10L, 701L, pickupChange))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.CONFLICT);
@@ -209,19 +240,19 @@ class ItemServiceWriteTest {
         // Decreasing stock while locked_stock > 0 -> CONFLICT
         ItemService.UpdateItemCommand decreaseStock = new ItemService.UpdateItemCommand(
                 partiallyLocked.getTitle(), partiallyLocked.getDescription(), partiallyLocked.getPrice(), partiallyLocked.getOriginalPrice(),
-                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
-                partiallyLocked.getPickupPointId(), 0, List.of("items/10/202612/1.jpg")
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), null,
+                null, partiallyLocked.getPickupLocation(), 0, List.of("items/10/202612/1.jpg")
         );
         assertThatThrownBy(() -> itemService.updateItem(10L, 701L, decreaseStock))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.CONFLICT);
 
-        // Increasing remaining stock while keeping all other fields unchanged -> ALLOWED
+        // Increasing remaining stock without sending legacy collegeId/pickupPointId while keeping pickupLocation unchanged -> ALLOWED
         ItemService.UpdateItemCommand increaseStock = new ItemService.UpdateItemCommand(
                 partiallyLocked.getTitle(), partiallyLocked.getDescription(), partiallyLocked.getPrice(), partiallyLocked.getOriginalPrice(),
-                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
-                partiallyLocked.getPickupPointId(), 4, List.of("items/10/202612/1.jpg")
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), null,
+                null, partiallyLocked.getPickupLocation(), 4, List.of("items/10/202612/1.jpg")
         );
         ItemDetailData updated = itemService.updateItem(10L, 701L, increaseStock);
         assertThat(updated.stock()).isEqualTo(4);
@@ -259,12 +290,12 @@ class ItemServiceWriteTest {
         when(itemMapper.selectById(901L)).thenReturn(existing);
         when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(901L, "items/10/202612/old.jpg", 0)));
         when(itemMapper.updateEditableFields(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
         )).thenReturn(0);
 
         ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
                 "修改标题", "修改描述信息", new BigDecimal("50.00"), null,
-                ItemCondition.GOOD, 1L, 1L, 1L, 1, List.of("items/10/202612/new.jpg")
+                ItemCondition.GOOD, 1L, 1L, 1L, "图书馆南门", 1, List.of("items/10/202612/new.jpg")
         );
 
         assertThatThrownBy(() -> itemService.updateItem(10L, 901L, cmd))
@@ -302,13 +333,13 @@ class ItemServiceWriteTest {
 
         ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
                 "更新标题", "", new BigDecimal("21.00"), null,
-                ItemCondition.LIKE_NEW, 1L, null, null, 2, List.of()
+                ItemCondition.LIKE_NEW, 1L, null, null, "  ", 2, List.of()
         );
 
         ItemDetailData updated = itemService.updateItem(10L, 903L, cmd);
 
         verify(itemMapper).updateEditableFields(
-                eq(903L), eq(1L), isNull(), isNull(),
+                eq(903L), eq(1L), isNull(), isNull(), isNull(),
                 eq("更新标题"), eq(""), eq(new BigDecimal("21.00")), isNull(),
                 eq(ItemCondition.LIKE_NEW), eq(2), isNull(), any(), eq(0)
         );
@@ -318,6 +349,7 @@ class ItemServiceWriteTest {
         assertThat(updated.viewCount()).isEqualTo(42L);
         assertThat(updated.collegeId()).isNull();
         assertThat(updated.pickupPointId()).isNull();
+        assertThat(updated.pickupLocation()).isNull();
         assertThat(updated.imageKeys()).isEmpty();
     }
 
@@ -328,6 +360,7 @@ class ItemServiceWriteTest {
         e.setCategoryId(1L);
         e.setCollegeId(1L);
         e.setPickupPointId(1L);
+        e.setPickupLocation("图书馆南门");
         e.setTitle("线性代数教材");
         e.setDescription("九五新，附习题册");
         e.setPrice(new BigDecimal("20.00"));

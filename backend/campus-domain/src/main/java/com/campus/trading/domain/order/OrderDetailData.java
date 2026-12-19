@@ -20,6 +20,7 @@ public record OrderDetailData(
         BigDecimal totalPrice,
         OrderStatus status,
         Long pickupPointId,
+        String pickupLocation,
         String pickupPointName,
         String meetupTimeNote,
         LocalDateTime confirmExpireAt,

@@ -41,7 +41,7 @@ const preparingOrder = ref(false)
 const submittingOrder = ref(false)
 const idempotencyKey = ref('')
 const orderQuantity = ref(1)
-const orderPickupPointId = ref<number | null>(null)
+const orderPickupLocation = ref('')
 const orderMeetupNote = ref('')
 
 const openingChat = ref(false)
@@ -62,19 +62,10 @@ const canComment = computed(() =>
 )
 const showQuantityStepper = computed(() => shouldShowQuantityStepper(item.value?.stock ?? 0))
 
-const collegeName = computed(() =>
-  item.value?.collegeId
-    ? reference.value.colleges.find((c) => c.id === item.value?.collegeId)?.name || ''
-    : ''
-)
 const categoryName = computed(
   () => reference.value.categories.find((c) => c.id === item.value?.categoryId)?.name || '分类'
 )
-const pickupName = computed(() =>
-  item.value?.pickupPointId
-    ? reference.value.pickupPoints.find((p) => p.id === item.value?.pickupPointId)?.name || '校内自提点'
-    : '私聊约定地点'
-)
+const pickupName = computed(() => item.value?.pickupLocation?.trim() || '私聊约定面交')
 
 let detailLoadSeq = 0
 let bookingDialogSeq = 0
@@ -136,7 +127,7 @@ async function openBookingDialog() {
   }
   const seq = ++bookingDialogSeq
   orderQuantity.value = 1
-  orderPickupPointId.value = item.value.pickupPointId
+  orderPickupLocation.value = item.value.pickupLocation || ''
   orderMeetupNote.value = ''
   idempotencyKey.value = ''
   orderDialogVisible.value = true
@@ -172,7 +163,7 @@ async function handleSubmitOrder() {
       {
         itemId: item.value.id,
         quantity: safeQuantity,
-        pickupPointId: typeof orderPickupPointId.value === 'number' ? orderPickupPointId.value : null,
+        pickupLocation: orderPickupLocation.value.trim(),
         meetupTimeNote: orderMeetupNote.value.trim() || null
       },
       idempotencyKey.value
@@ -373,9 +364,7 @@ onMounted(loadDetail)
           </div>
 
           <el-descriptions :column="1" border class="mt-16">
-            <el-descriptions-item :label="collegeName ? '分类 / 学院' : '分类'">
-              {{ collegeName ? `${categoryName} · ${collegeName}` : categoryName }}
-            </el-descriptions-item>
+            <el-descriptions-item label="分类">{{ categoryName }}</el-descriptions-item>
             <el-descriptions-item label="面交地点">{{ pickupName }}</el-descriptions-item>
             <el-descriptions-item label="剩余库存">
               {{ item.stock }} 件
@@ -517,7 +506,7 @@ onMounted(loadDetail)
           type="info"
           :closable="false"
           show-icon
-          title="本平台不提供在线支付：锁单成功后请在 24 小时内等待卖家接单，并于校内自提点当面验货付款。"
+          title="本平台不提供在线支付：锁单成功后请在 24 小时内等待卖家接单，并于校内约定地点当面验货付款。"
           class="mb-12"
         />
         <el-form label-position="top">
@@ -527,10 +516,14 @@ onMounted(loadDetail)
           <el-form-item v-if="showQuantityStepper" label="预订数量">
             <el-input-number v-model="orderQuantity" :min="1" :max="Math.min(item.stock, 99)" />
           </el-form-item>
-          <el-form-item label="约定校内自提点（选填）">
-            <el-select v-model="orderPickupPointId" clearable placeholder="不选则私聊约定面交地点" style="width: 100%">
-              <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
-            </el-select>
+          <el-form-item label="约定面交地点（选填）">
+            <el-input
+              v-model="orderPickupLocation"
+              maxlength="100"
+              show-word-limit
+              clearable
+              placeholder="例如：图书馆南门、宿舍楼下（不填则私聊约定）"
+            />
           </el-form-item>
           <el-form-item label="期望面交时间备注（选填）">
             <el-input

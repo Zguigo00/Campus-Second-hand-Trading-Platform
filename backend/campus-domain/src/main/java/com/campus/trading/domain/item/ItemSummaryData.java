@@ -9,6 +9,7 @@ public record ItemSummaryData(
         Long categoryId,
         Long collegeId,
         Long pickupPointId,
+        String pickupLocation,
         String title,
         BigDecimal price,
         BigDecimal originalPrice,

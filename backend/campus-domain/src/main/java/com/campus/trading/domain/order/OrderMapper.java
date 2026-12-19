@@ -14,6 +14,7 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             UPDATE orders
             SET status = 'MEETUP_PENDING',
                 pickup_point_id = #{pickupPointId,jdbcType=BIGINT},
+                pickup_location = #{pickupLocation,jdbcType=VARCHAR},
                 meetup_time_note = #{meetupTimeNote,jdbcType=VARCHAR},
                 meetup_expire_at = #{meetupExpireAt},
                 version = version + 1
@@ -26,6 +27,7 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("orderId") Long orderId,
             @Param("sellerId") Long sellerId,
             @Param("pickupPointId") Long pickupPointId,
+            @Param("pickupLocation") String pickupLocation,
             @Param("meetupTimeNote") String meetupTimeNote,
             @Param("meetupExpireAt") LocalDateTime meetupExpireAt,
             @Param("expectedVersion") Integer expectedVersion

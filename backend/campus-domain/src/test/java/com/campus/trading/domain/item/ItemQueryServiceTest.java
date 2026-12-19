@@ -55,7 +55,7 @@ class ItemQueryServiceTest {
     void offShelfItemIsHiddenFromAnonymousAndOtherUsersButVisibleToSellerAndAdmin() {
         ItemCacheSnapshot offShelf = new ItemCacheSnapshot(
                 201L, 10L, "卖家甲", 102,
-                1L, 1L, 1L,
+                1L, 1L, 1L, "图书馆南门",
                 "已下架耳机", "描述", new BigDecimal("88.00"), null,
                 ItemCondition.GOOD, ItemStatus.OFF_SHELF, 1, 0, 10L,
                 List.of("items/10/202612/p.jpg"), LocalDateTime.now(), LocalDateTime.now()
@@ -86,7 +86,7 @@ class ItemQueryServiceTest {
         // REMOVED item -> hidden from non-owner, visible to admin
         ItemCacheSnapshot removed = new ItemCacheSnapshot(
                 203L, 10L, "卖家甲", 102,
-                1L, 1L, 1L,
+                1L, 1L, 1L, "图书馆南门",
                 "违规下架商品", "描述", new BigDecimal("50.00"), null,
                 ItemCondition.GOOD, ItemStatus.REMOVED, 1, 0, 5L,
                 List.of("items/10/202612/r.jpg"), LocalDateTime.now(), LocalDateTime.now()
@@ -103,7 +103,7 @@ class ItemQueryServiceTest {
     void publicOnSaleItemDetailRecordsViewAndBuildsPublicUrls() {
         ItemCacheSnapshot onSale = new ItemCacheSnapshot(
                 202L, 10L, "卖家甲", 105,
-                1L, 1L, 1L,
+                1L, null, null, "东区一食堂门口",
                 "二手显示器", "无坏点", new BigDecimal("350.00"), new BigDecimal("799.00"),
                 ItemCondition.LIKE_NEW, ItemStatus.ON_SALE, 1, 0, 20L,
                 List.of("items/10/202612/m1.jpg"), LocalDateTime.now(), LocalDateTime.now()
@@ -113,6 +113,7 @@ class ItemQueryServiceTest {
         ItemDetailData detail = queryService.getItemDetail(202L, null, false);
 
         assertThat(detail.title()).isEqualTo("二手显示器");
+        assertThat(detail.pickupLocation()).isEqualTo("东区一食堂门口");
         assertThat(detail.imageUrls()).containsExactly("https://img.example.com/items/10/202612/m1.jpg");
         verify(itemCacheService).recordView(202L);
     }

@@ -75,6 +75,12 @@ class FlywaySchemaValidationTest {
         String v3Sql = v3.getContentAsString(StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         assertThat(v3Sql).contains("alter table items").contains("college_id bigint null").contains("pickup_point_id bigint null");
         assertThat(v3Sql).contains("alter table orders");
+
+        ClassPathResource v4 = new ClassPathResource("db/migration/V4__custom_pickup_location.sql");
+        assertThat(v4.exists()).as("V4__custom_pickup_location.sql must exist").isTrue();
+        String v4Sql = v4.getContentAsString(StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+        assertThat(v4Sql).contains("alter table items").contains("pickup_location varchar(100) null");
+        assertThat(v4Sql).contains("alter table orders").contains("update items").contains("update orders");
     }
 
     @Test
@@ -92,7 +98,7 @@ class FlywaySchemaValidationTest {
                     .load();
 
             var result = flyway.migrate();
-            assertThat(result.migrationsExecuted).isEqualTo(3);
+            assertThat(result.migrationsExecuted).isEqualTo(4);
         }
     }
 

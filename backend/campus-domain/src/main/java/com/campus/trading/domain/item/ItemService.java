@@ -22,6 +22,7 @@ import java.util.Objects;
 public class ItemService {
 
     private static final int MAX_IMAGES = 9;
+    private static final int MAX_PICKUP_LOCATION_LENGTH = 100;
 
     private final ItemMapper itemMapper;
     private final ItemImageMapper itemImageMapper;
@@ -49,13 +50,14 @@ public class ItemService {
     @Transactional(rollbackFor = Exception.class)
     public ItemDetailData createItem(Long sellerId, CreateItemCommand cmd) {
         String normalizedDesc = cmd.description() != null ? cmd.description().trim() : "";
+        String normalizedPickupLocation = normalizeNullableTrim(cmd.pickupLocation());
         ItemCondition resolvedCondition = cmd.itemCondition() != null ? cmd.itemCondition() : ItemCondition.LIKE_NEW;
         int resolvedStock = cmd.stock() != null ? cmd.stock() : 1;
         List<String> keys = cmd.imageKeys() != null
                 ? cmd.imageKeys().stream().map(k -> k == null ? "" : k.trim()).toList()
                 : List.of();
 
-        validateCommonFields(cmd.title(), normalizedDesc, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, keys);
+        validateCommonFields(cmd.title(), normalizedDesc, normalizedPickupLocation, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, keys);
         mediaUploadService.validateAndBindKeys(sellerId, StorageBucketType.PUBLIC_ITEMS, keys);
 
         LocalDateTime now = LocalDateTime.now(AuthService.APP_ZONE);
@@ -64,6 +66,7 @@ public class ItemService {
         item.setCategoryId(cmd.categoryId());
         item.setCollegeId(cmd.collegeId());
         item.setPickupPointId(cmd.pickupPointId());
+        item.setPickupLocation(normalizedPickupLocation);
         item.setTitle(cmd.title().trim());
         item.setDescription(normalizedDesc);
         item.setPrice(cmd.price());
@@ -93,6 +96,8 @@ public class ItemService {
         }
         String normalizedDesc = cmd.description() != null ? cmd.description().trim() : "";
         String existingDesc = item.getDescription() != null ? item.getDescription() : "";
+        String normalizedPickupLocation = normalizeNullableTrim(cmd.pickupLocation());
+        String existingPickupLocation = normalizeNullableTrim(item.getPickupLocation());
         ItemCondition resolvedCondition = cmd.itemCondition() != null
                 ? cmd.itemCondition()
                 : (item.getItemCondition() != null ? item.getItemCondition() : ItemCondition.LIKE_NEW);
@@ -119,8 +124,9 @@ public class ItemService {
                     || !sameNullableDecimal(item.getOriginalPrice(), cmd.originalPrice())
                     || item.getItemCondition() != resolvedCondition
                     || !Objects.equals(item.getCategoryId(), cmd.categoryId())
-                    || !Objects.equals(item.getCollegeId(), cmd.collegeId())
-                    || !Objects.equals(item.getPickupPointId(), cmd.pickupPointId())
+                    || (cmd.collegeId() != null && !Objects.equals(item.getCollegeId(), cmd.collegeId()))
+                    || (cmd.pickupPointId() != null && !Objects.equals(item.getPickupPointId(), cmd.pickupPointId()))
+                    || !Objects.equals(existingPickupLocation, normalizedPickupLocation)
                     || !existingKeys.equals(newKeys);
             if (coreChanged) {
                 throw new BusinessException(ErrorCode.CONFLICT, "Cannot edit item details while active orders exist");
@@ -150,7 +156,7 @@ public class ItemService {
         }
 
         int resolvedStock = cmd.stock() != null ? cmd.stock() : 1;
-        validateCommonFields(cmd.title(), normalizedDesc, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, newKeys);
+        validateCommonFields(cmd.title(), normalizedDesc, normalizedPickupLocation, cmd.categoryId(), cmd.price(), cmd.originalPrice(), resolvedStock, newKeys);
         mediaUploadService.validateAndBindKeys(sellerId, StorageBucketType.PUBLIC_ITEMS, newKeys);
 
         String nextTitle = cmd.title().trim();
@@ -160,6 +166,7 @@ public class ItemService {
                 cmd.categoryId(),
                 cmd.collegeId(),
                 cmd.pickupPointId(),
+                normalizedPickupLocation,
                 nextTitle,
                 normalizedDesc,
                 cmd.price(),
@@ -182,6 +189,7 @@ public class ItemService {
         item.setCategoryId(cmd.categoryId());
         item.setCollegeId(cmd.collegeId());
         item.setPickupPointId(cmd.pickupPointId());
+        item.setPickupLocation(normalizedPickupLocation);
         item.setTitle(nextTitle);
         item.setDescription(normalizedDesc);
         item.setPrice(cmd.price());
@@ -279,6 +287,7 @@ public class ItemService {
     private void validateCommonFields(
             String title,
             String description,
+            String pickupLocation,
             Long categoryId,
             BigDecimal price,
             BigDecimal originalPrice,
@@ -291,9 +300,13 @@ public class ItemService {
         if (categoryId == null || categoryId <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Category is required");
         }
+        if (pickupLocation != null && pickupLocation.length() > MAX_PICKUP_LOCATION_LENGTH) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "面交地点长度不能超过 100 字");
+        }
         if (sensitiveWordFilter.containsSensitiveWord(title)
-                || (description != null && !description.isEmpty() && sensitiveWordFilter.containsSensitiveWord(description))) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Item title or description contains prohibited content");
+                || (description != null && !description.isEmpty() && sensitiveWordFilter.containsSensitiveWord(description))
+                || (pickupLocation != null && sensitiveWordFilter.containsSensitiveWord(pickupLocation))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Item title, description or pickup location contains prohibited content");
         }
         if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Price must be greater than zero");
@@ -326,12 +339,20 @@ public class ItemService {
         return a.compareTo(b) == 0;
     }
 
+    private String normalizeNullableTrim(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     private ItemSummaryData toSummaryData(ItemEntity e) {
         String coverUrl = (e.getCoverImageKey() != null && !e.getCoverImageKey().isBlank())
                 ? storageService.buildPublicUrl(e.getCoverImageKey())
                 : null;
         return new ItemSummaryData(
-                e.getId(), e.getSellerId(), e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(),
+                e.getId(), e.getSellerId(), e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(), e.getPickupLocation(),
                 e.getTitle(), e.getPrice(), e.getOriginalPrice(), e.getItemCondition(), e.getStatus(),
                 e.getStock(), e.getLockedStock(), e.getViewCount(), coverUrl, e.getCreatedAt()
         );
@@ -341,7 +362,7 @@ public class ItemService {
         List<String> urls = imageKeys.stream().map(storageService::buildPublicUrl).toList();
         return new ItemDetailData(
                 e.getId(), e.getSellerId(), null, null,
-                e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(),
+                e.getCategoryId(), e.getCollegeId(), e.getPickupPointId(), e.getPickupLocation(),
                 e.getTitle(), e.getDescription(), e.getPrice(), e.getOriginalPrice(),
                 e.getItemCondition(), e.getStatus(), e.getStock(), e.getLockedStock(),
                 e.getViewCount(), imageKeys, urls, e.getCreatedAt(), e.getUpdatedAt()
@@ -357,6 +378,7 @@ public class ItemService {
             Long categoryId,
             Long collegeId,
             Long pickupPointId,
+            String pickupLocation,
             Integer stock,
             List<String> imageKeys,
             String turnstileToken
@@ -371,6 +393,7 @@ public class ItemService {
             Long categoryId,
             Long collegeId,
             Long pickupPointId,
+            String pickupLocation,
             Integer stock,
             List<String> imageKeys
     ) { }

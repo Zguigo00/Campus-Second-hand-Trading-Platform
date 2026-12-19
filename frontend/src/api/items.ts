@@ -32,6 +32,7 @@ export interface ItemSummary {
   categoryId: number
   collegeId: number | null
   pickupPointId: number | null
+  pickupLocation: string | null
   title: string
   price: number
   originalPrice: number | null
@@ -52,6 +53,7 @@ export interface ItemDetail {
   categoryId: number
   collegeId: number | null
   pickupPointId: number | null
+  pickupLocation: string | null
   title: string
   description: string
   price: number
@@ -89,6 +91,7 @@ export interface CreateItemPayload {
   categoryId: number
   collegeId?: number | null
   pickupPointId?: number | null
+  pickupLocation?: string | null
   stock?: number
   imageKeys?: string[]
   turnstileToken?: string
@@ -103,6 +106,7 @@ export interface UpdateItemPayload {
   categoryId: number
   collegeId?: number | null
   pickupPointId?: number | null
+  pickupLocation?: string | null
   stock?: number
   imageKeys?: string[]
 }

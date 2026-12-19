@@ -10,7 +10,7 @@ describe('orders api client', () => {
       }
     })
     const result = await createOrderApi(
-      { itemId: 10, quantity: 1, pickupPointId: 1, meetupTimeNote: '下课后' },
+      { itemId: 10, quantity: 1, pickupLocation: '图书馆南门', meetupTimeNote: '下课后' },
       'idem-key-abc',
       { post: postSpy } as never
     )
@@ -18,7 +18,7 @@ describe('orders api client', () => {
     expect(result.id).toBe(501)
     expect(postSpy).toHaveBeenCalledWith(
       '/api/orders',
-      { itemId: 10, quantity: 1, pickupPointId: 1, meetupTimeNote: '下课后' },
+      { itemId: 10, quantity: 1, pickupLocation: '图书馆南门', meetupTimeNote: '下课后' },
       { headers: { 'Idempotency-Key': 'idem-key-abc' } }
     )
   })

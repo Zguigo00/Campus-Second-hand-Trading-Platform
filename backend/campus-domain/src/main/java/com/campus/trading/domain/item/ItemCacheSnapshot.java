@@ -1,9 +1,12 @@
 package com.campus.trading.domain.item;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record ItemCacheSnapshot(
         Long id,
         Long sellerId,
@@ -12,6 +15,7 @@ public record ItemCacheSnapshot(
         Long categoryId,
         Long collegeId,
         Long pickupPointId,
+        String pickupLocation,
         String title,
         String description,
         BigDecimal price,
