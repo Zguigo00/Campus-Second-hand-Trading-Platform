@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.HashMap;
@@ -46,6 +47,7 @@ import java.util.concurrent.ThreadLocalRandom;
 @Service
 public class OrderService {
 
+    public static final ZoneId APP_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
     private static final DateTimeFormatter ORDER_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final String ITEM_LOCK_PREFIX = "lock:item:";
@@ -125,7 +127,7 @@ public class OrderService {
                     throw new BusinessException(ErrorCode.ITEM_OUT_OF_STOCK, "商品库存不足或已被他人抢先预订");
                 }
 
-                LocalDateTime now = LocalDateTime.now();
+                LocalDateTime now = LocalDateTime.now(APP_ZONE);
                 LocalDateTime confirmExpireAt = now.plus(orderProperties.getConfirmTimeout());
                 BigDecimal unitPrice = item.getPrice();
                 BigDecimal totalPrice = unitPrice.multiply(BigDecimal.valueOf(command.quantity()));
@@ -166,7 +168,7 @@ public class OrderService {
             if (!OrderStatus.PENDING_CONFIRM.name().equals(order.getStatus())) {
                 throw new BusinessException(ErrorCode.CONFLICT, "当前订单状态不可接单");
             }
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = LocalDateTime.now(APP_ZONE);
             if (order.getConfirmExpireAt() != null && !order.getConfirmExpireAt().isAfter(now)) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单接单已超时，无法确认");
             }
@@ -234,7 +236,7 @@ public class OrderService {
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "6位面交核销码不正确");
                 }
             }
-            int updated = orderMapper.completeMeetupOrder(orderId, LocalDateTime.now(), order.getVersion());
+            int updated = orderMapper.completeMeetupOrder(orderId, LocalDateTime.now(APP_ZONE), order.getVersion());
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
@@ -258,7 +260,7 @@ public class OrderService {
             if (order.getCancelRequestedBy() != null) {
                 throw new BusinessException(ErrorCode.CONFLICT, "当前已有进行中的取消申请");
             }
-            int updated = orderMapper.requestMeetupCancel(orderId, actorId, sanitizedReason, LocalDateTime.now(), order.getVersion());
+            int updated = orderMapper.requestMeetupCancel(orderId, actorId, sanitizedReason, LocalDateTime.now(APP_ZONE), order.getVersion());
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
@@ -279,7 +281,7 @@ public class OrderService {
             if (actorId.equals(order.getCancelRequestedBy())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "需等待交易对方同意取消申请");
             }
-            int updated = orderMapper.approveMeetupCancel(orderId, actorId, LocalDateTime.now(), order.getVersion());
+            int updated = orderMapper.approveMeetupCancel(orderId, actorId, LocalDateTime.now(APP_ZONE), order.getVersion());
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
@@ -319,7 +321,7 @@ public class OrderService {
             if (order == null || !expectedStatus.name().equals(order.getStatus())) {
                 return false;
             }
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = LocalDateTime.now(APP_ZONE);
             if (expectedStatus == OrderStatus.PENDING_CONFIRM) {
                 int updated = orderMapper.cancelExpiredPendingOrder(orderId, "卖家超时未接单，系统自动关闭", now);
                 if (updated == 1) {
@@ -422,7 +424,7 @@ public class OrderService {
         if (!OrderStatus.PENDING_CONFIRM.name().equals(order.getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT, "当前订单状态不可取消");
         }
-        int updated = orderMapper.cancelPendingOrder(order.getId(), reason, LocalDateTime.now(), order.getVersion());
+        int updated = orderMapper.cancelPendingOrder(order.getId(), reason, LocalDateTime.now(APP_ZONE), order.getVersion());
         if (updated != 1) {
             throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
         }
@@ -520,7 +522,7 @@ public class OrderService {
     }
 
     private String generateOrderNo() {
-        String ts = LocalDateTime.now().format(ORDER_NO_FMT);
+        String ts = LocalDateTime.now(APP_ZONE).format(ORDER_NO_FMT);
         String suffix = String.format(Locale.ROOT, "%06X", secureRandom.nextInt(0x1000000));
         return "ORD" + ts + suffix;
     }
