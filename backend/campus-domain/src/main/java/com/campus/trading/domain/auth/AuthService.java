@@ -14,6 +14,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -166,6 +168,43 @@ public class AuthService {
             }
         }
         cacheActiveValidAfter(userId, now);
+    }
+
+    public void markUserBanned(Long userId) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        UserEntity user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "用户不存在");
+        }
+        user.setStatus(UserStatus.BANNED);
+        user.setTokenValidAfter(LocalDateTime.ofInstant(now, APP_ZONE));
+        userMapper.updateById(user);
+        runAfterCommit(() -> stateRedisTemplate.opsForValue().set(tokenValidAfterKey(userId), STATE_BANNED, Duration.ofDays(7)));
+    }
+
+    public void markUserUnbanned(Long userId) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        UserEntity user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "用户不存在");
+        }
+        user.setStatus(UserStatus.ACTIVE);
+        user.setTokenValidAfter(LocalDateTime.ofInstant(now, APP_ZONE));
+        userMapper.updateById(user);
+        runAfterCommit(() -> cacheActiveValidAfter(userId, now));
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     public boolean isAccessTokenValid(Long userId, Instant issuedAt) {

@@ -46,4 +46,22 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
               AND locked_stock >= #{quantity}
             """)
     int consumeLockedStockOnComplete(@Param("itemId") Long itemId, @Param("quantity") int quantity);
+
+    @Update("""
+            UPDATE items
+            SET status = 'OFF_SHELF',
+                version = version + 1
+            WHERE seller_id = #{sellerId}
+              AND status IN ('ON_SALE', 'LOCKED')
+            """)
+    int offShelfActiveItemsBySeller(@Param("sellerId") Long sellerId);
+
+    @Update("""
+            UPDATE items
+            SET status = 'REMOVED',
+                version = version + 1
+            WHERE id = #{itemId}
+              AND status <> 'REMOVED'
+            """)
+    int forceRemoveItem(@Param("itemId") Long itemId);
 }

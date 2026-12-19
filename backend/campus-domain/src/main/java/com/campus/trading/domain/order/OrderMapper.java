@@ -170,4 +170,21 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit
     );
+
+    @Update("""
+            UPDATE orders
+            SET status = 'CANCELLED',
+                cancel_requested_by = NULL,
+                cancel_requested_at = NULL,
+                cancel_reason = #{cancelReason},
+                cancelled_at = #{now},
+                version = version + 1
+            WHERE id = #{orderId}
+              AND status IN ('PENDING_CONFIRM', 'MEETUP_PENDING')
+            """)
+    int forceCancelActiveOrder(
+            @Param("orderId") Long orderId,
+            @Param("cancelReason") String cancelReason,
+            @Param("now") LocalDateTime now
+    );
 }
