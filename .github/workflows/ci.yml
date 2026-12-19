@@ -18,6 +18,8 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Run backend tests
+        env:
+          DOCKER_API_VERSION: '1.44'
         run: mvn -f backend/pom.xml test -B
 
   frontend-build:
