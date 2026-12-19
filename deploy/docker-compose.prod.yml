@@ -1,0 +1,122 @@
+services:
+  mysql:
+    image: mysql:8.0.40
+    container_name: campus-prod-mysql
+    restart: unless-stopped
+    mem_limit: 600m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-campus_trading}
+      MYSQL_USER: ${MYSQL_USER:-campus_app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./mysql/my.cnf:/etc/mysql/conf.d/campus.cnf:ro
+      - mysql_prod_data:/var/lib/mysql
+    networks:
+      - campus-internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  redis-cache:
+    image: redis:7.4-alpine
+    container_name: campus-prod-redis-cache
+    restart: unless-stopped
+    mem_limit: 100m
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    networks:
+      - campus-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  redis-state:
+    image: redis:7.4-alpine
+    container_name: campus-prod-redis-state
+    restart: unless-stopped
+    mem_limit: 100m
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - redis_state_prod_data:/data
+    networks:
+      - campus-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  campus-backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/zguigo00/campus-second-hand-trading-platform/backend:latest}
+    container_name: campus-prod-backend
+    restart: unless-stopped
+    mem_limit: 700m
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-state:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      JAVA_OPTS: "-Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:+UseG1GC -XX:+UseContainerSupport"
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-campus_trading}
+      MYSQL_USER: ${MYSQL_USER:-campus_app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_CACHE_HOST: redis-cache
+      REDIS_CACHE_PORT: 6379
+      REDIS_STATE_HOST: redis-state
+      REDIS_STATE_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-true}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET}
+      TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES}
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT}
+      STORAGE_REGION: ${STORAGE_REGION:-auto}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+      STORAGE_PUBLIC_BUCKET: ${STORAGE_PUBLIC_BUCKET:-campus-items-public}
+      STORAGE_PRIVATE_BUCKET: ${STORAGE_PRIVATE_BUCKET:-campus-evidence-private}
+      STORAGE_PUBLIC_BASE_URL: ${STORAGE_PUBLIC_BASE_URL}
+      STORAGE_PATH_STYLE: "false"
+      APP_BOOTSTRAP_ADMIN_STUDENT_NO: ${APP_BOOTSTRAP_ADMIN_STUDENT_NO:-}
+      APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:-}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
+      APP_BOOTSTRAP_ADMIN_NICKNAME: ${APP_BOOTSTRAP_ADMIN_NICKNAME:-学院管理员}
+    networks:
+      - campus-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP"]
+      interval: 20s
+      timeout: 5s
+      start_period: 40s
+      retries: 5
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.1
+    container_name: campus-prod-cloudflared
+    restart: unless-stopped
+    mem_limit: 128m
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      campus-backend:
+        condition: service_healthy
+    networks:
+      - campus-internal
+
+networks:
+  campus-internal:
+    driver: bridge
+
+volumes:
+  mysql_prod_data:
+  redis_state_prod_data:
