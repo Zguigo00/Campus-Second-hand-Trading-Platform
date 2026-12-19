@@ -5,9 +5,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -23,8 +23,12 @@ class ItemViewSyncSchedulerTest {
 
     @Test
     void requeuesViewDeltaWhenMysqlIncrementFails() {
-        when(itemCacheService.drainViewDeltas()).thenReturn(Map.of(10L, 4L, 11L, 7L));
-        doThrow(new RuntimeException("DB timeout")).when(itemMapper).incrementViewCount(10L, 4L);
+        Map<Long, Long> deltas = new LinkedHashMap<>();
+        deltas.put(11L, 7L);
+        deltas.put(10L, 4L);
+        when(itemCacheService.drainViewDeltas()).thenReturn(deltas);
+        when(itemMapper.incrementViewCount(11L, 7L)).thenReturn(1);
+        when(itemMapper.incrementViewCount(10L, 4L)).thenThrow(new RuntimeException("DB timeout"));
 
         ItemViewSyncScheduler scheduler = new ItemViewSyncScheduler(itemCacheService, itemMapper);
         scheduler.flushViewDeltas();
