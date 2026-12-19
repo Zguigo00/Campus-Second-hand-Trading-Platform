@@ -25,8 +25,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -71,10 +69,6 @@ class OrderServiceTest {
     @Mock
     private RedisLuaDistributedLock distributedLock;
     @Mock
-    private StringRedisTemplate stateRedisTemplate;
-    @Mock
-    private ValueOperations<String, String> valueOperations;
-    @Mock
     private ItemCacheEvictor itemCacheEvictor;
     @Mock
     private NotificationService notificationService;
@@ -113,7 +107,6 @@ class OrderServiceTest {
         lenient().when(userMapper.selectById(10L)).thenReturn(user(10L, "卖家同学", 100));
         lenient().when(userMapper.selectById(20L)).thenReturn(user(20L, "买家同学", 102));
         lenient().when(pickupPointMapper.selectById(1L)).thenReturn(pickupPoint(1L, "图书馆南门", true));
-        lenient().when(stateRedisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(itemMapper.releaseLockedStock(anyLong(), anyInt())).thenReturn(1);
         lenient().when(itemMapper.consumeLockedStockOnComplete(anyLong(), anyInt())).thenReturn(1);
 
@@ -125,7 +118,6 @@ class OrderServiceTest {
                 pickupPointMapper,
                 outboxEventMapper,
                 distributedLock,
-                stateRedisTemplate,
                 itemCacheEvictor,
                 notificationService,
                 storageService,
@@ -152,7 +144,6 @@ class OrderServiceTest {
         assertThat(result.id()).isEqualTo(501L);
         assertThat(result.status()).isEqualTo(OrderStatus.PENDING_CONFIRM);
         assertThat(result.totalPrice()).isEqualByComparingTo("88.50");
-        assertThat(result.verifyCode()).isNull();
 
         ArgumentCaptor<OutboxEventEntity> outboxCap = ArgumentCaptor.forClass(OutboxEventEntity.class);
         verify(outboxEventMapper).insert(outboxCap.capture());
@@ -217,24 +208,20 @@ class OrderServiceTest {
     }
 
     @Test
-    void confirmOrderGeneratesSixDigitCodeOnlyVisibleToBuyerInMeetupPending() {
+    void confirmOrderTransitionsToMeetupPendingAndSchedulesMeetupTimeout() {
         OrderEntity pending = pendingOrder(600L, 100L, 20L, 10L, 1);
-        OrderEntity confirmed = meetupOrder(600L, 100L, 20L, 10L, 1, "482913");
-        when(orderMapper.selectById(600L)).thenReturn(pending, confirmed, confirmed);
+        OrderEntity confirmed = meetupOrder(600L, 100L, 20L, 10L, 1);
+        when(orderMapper.selectById(600L)).thenReturn(pending, confirmed);
         when(itemMapper.selectById(100L)).thenReturn(onSaleItem(100L, 10L, 0, 1));
-        when(orderMapper.confirmOrder(eq(600L), eq(10L), eq(1L), eq("周三中午12点"), anyString(), any(LocalDateTime.class), eq(0)))
+        when(orderMapper.confirmOrder(eq(600L), eq(10L), eq(1L), eq("周三中午12点"), any(LocalDateTime.class), eq(0)))
                 .thenReturn(1);
 
         OrderDetailData sellerView = orderService.confirmOrder(10L, 600L, 1L, "周三中午12点");
         assertThat(sellerView.status()).isEqualTo(OrderStatus.MEETUP_PENDING);
-        assertThat(sellerView.verifyCode()).isNull();
 
         ArgumentCaptor<OutboxEventEntity> outboxCap = ArgumentCaptor.forClass(OutboxEventEntity.class);
         verify(outboxEventMapper).insert(outboxCap.capture());
         assertThat(outboxCap.getValue().getEventType()).isEqualTo(OutboxEventType.ORDER_MEETUP_TIMEOUT.name());
-
-        OrderDetailData buyerView = orderService.getOrderDetail(20L, 600L);
-        assertThat(buyerView.verifyCode()).isEqualTo("482913");
     }
 
     @Test
@@ -255,44 +242,35 @@ class OrderServiceTest {
     }
 
     @Test
-    void completeOrderRequiresExactSixDigitCodeForSellerAndLocksOutAfterFiveFailures() {
-        OrderEntity meetup = meetupOrder(602L, 100L, 20L, 10L, 1, "135790");
-        OrderEntity completed = meetupOrder(602L, 100L, 20L, 10L, 1, "135790");
+    void completeOrderAllowsSellerDirectlyAndForbidsNonParticipant() {
+        OrderEntity meetup = meetupOrder(602L, 100L, 20L, 10L, 1);
+        OrderEntity completed = meetupOrder(602L, 100L, 20L, 10L, 1);
         completed.setStatus(OrderStatus.COMPLETED.name());
-        when(orderMapper.selectById(602L)).thenReturn(meetup, meetup, meetup, completed);
+        when(orderMapper.selectById(602L)).thenReturn(meetup, meetup, completed);
         when(itemMapper.selectById(100L)).thenReturn(onSaleItem(100L, 10L, 0, 2));
         when(orderMapper.completeMeetupOrder(eq(602L), any(LocalDateTime.class), eq(1))).thenReturn(1);
 
-        when(valueOperations.get("order:verify_fail:602")).thenReturn(null, "5", null);
-        when(valueOperations.increment("order:verify_fail:602")).thenReturn(1L);
-
-        assertThatThrownBy(() -> orderService.completeOrder(10L, 602L, "000000"))
+        assertThatThrownBy(() -> orderService.completeOrder(999L, 602L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(ErrorCode.BAD_REQUEST);
+                .isEqualTo(ErrorCode.FORBIDDEN);
 
-        assertThatThrownBy(() -> orderService.completeOrder(10L, 602L, "135790"))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode")
-                .isEqualTo(ErrorCode.RATE_LIMITED);
-
-        OrderDetailData result = orderService.completeOrder(10L, 602L, "135790");
+        OrderDetailData result = orderService.completeOrder(10L, 602L);
         assertThat(result.status()).isEqualTo(OrderStatus.COMPLETED);
-        verify(stateRedisTemplate).delete("order:verify_fail:602");
         verify(itemMapper).consumeLockedStockOnComplete(100L, 1);
         verify(itemCacheEvictor).evictItemAfterCommit(100L);
     }
 
     @Test
-    void completeOrderAllowsBuyerDirectlyWithoutVerifyCode() {
-        OrderEntity meetup = meetupOrder(608L, 100L, 20L, 10L, 1, "654321");
-        OrderEntity completed = meetupOrder(608L, 100L, 20L, 10L, 1, "654321");
+    void completeOrderAllowsBuyerDirectly() {
+        OrderEntity meetup = meetupOrder(608L, 100L, 20L, 10L, 1);
+        OrderEntity completed = meetupOrder(608L, 100L, 20L, 10L, 1);
         completed.setStatus(OrderStatus.COMPLETED.name());
         when(orderMapper.selectById(608L)).thenReturn(meetup, completed);
         when(itemMapper.selectById(100L)).thenReturn(onSaleItem(100L, 10L, 0, 2));
         when(orderMapper.completeMeetupOrder(eq(608L), any(LocalDateTime.class), eq(1))).thenReturn(1);
 
-        OrderDetailData result = orderService.completeOrder(20L, 608L, null);
+        OrderDetailData result = orderService.completeOrder(20L, 608L);
         assertThat(result.status()).isEqualTo(OrderStatus.COMPLETED);
         verify(itemMapper).consumeLockedStockOnComplete(100L, 1);
     }
@@ -312,10 +290,10 @@ class OrderServiceTest {
 
     @Test
     void mutualCancelRequiresCounterpartyApprovalBeforeReleasingStock() {
-        OrderEntity meetup = meetupOrder(603L, 100L, 20L, 10L, 1, "999111");
+        OrderEntity meetup = meetupOrder(603L, 100L, 20L, 10L, 1);
         meetup.setCancelRequestedBy(20L);
         meetup.setCancelReason("时间不合");
-        OrderEntity cancelled = meetupOrder(603L, 100L, 20L, 10L, 1, "999111");
+        OrderEntity cancelled = meetupOrder(603L, 100L, 20L, 10L, 1);
         cancelled.setStatus(OrderStatus.CANCELLED.name());
 
         when(orderMapper.selectById(603L)).thenReturn(meetup, meetup, cancelled);
@@ -412,10 +390,9 @@ class OrderServiceTest {
         return o;
     }
 
-    private OrderEntity meetupOrder(Long id, Long itemId, Long buyerId, Long sellerId, int qty, String code) {
+    private OrderEntity meetupOrder(Long id, Long itemId, Long buyerId, Long sellerId, int qty) {
         OrderEntity o = pendingOrder(id, itemId, buyerId, sellerId, qty);
         o.setStatus(OrderStatus.MEETUP_PENDING.name());
-        o.setVerifyCode(code);
         o.setMeetupExpireAt(LocalDateTime.now(OrderService.APP_ZONE).plusDays(7));
         o.setVersion(1);
         return o;

@@ -50,7 +50,6 @@ export interface OrderDetail extends OrderSummary {
   buyerCreditScore: number
   sellerCreditScore: number
   meetupTimeNote: string | null
-  verifyCode: string | null
   cancelReason: string | null
   cancelRequestedAt: string | null
   completedAt: string | null
@@ -124,10 +123,8 @@ export async function rejectPendingOrderApi(id: number, reason?: string): Promis
   return data.data
 }
 
-export async function completeOrderApi(id: number, verifyCode?: string): Promise<OrderDetail> {
-  const { data } = await http.post<ApiResult<OrderDetail>>(`/api/orders/${id}/complete`, {
-    verifyCode: verifyCode || null
-  })
+export async function completeOrderApi(id: number): Promise<OrderDetail> {
+  const { data } = await http.post<ApiResult<OrderDetail>>(`/api/orders/${id}/complete`)
   return data.data
 }
 

@@ -1,7 +1,6 @@
 package com.campus.trading.api.controller;
 
 import com.campus.trading.api.dto.order.CancelOrderRequest;
-import com.campus.trading.api.dto.order.CompleteOrderRequest;
 import com.campus.trading.api.dto.order.ConfirmOrderRequest;
 import com.campus.trading.api.dto.order.CreateOrderRequest;
 import com.campus.trading.api.security.AuthenticatedUser;
@@ -118,11 +117,9 @@ public class OrderController {
     @RateLimit(prefix = "order:complete", keyType = RateLimitKeyType.USER, windowSeconds = 60, maxRequests = 5)
     public Result<OrderDetailData> completeOrder(
             @AuthenticationPrincipal AuthenticatedUser principal,
-            @PathVariable("id") Long id,
-            @Valid @RequestBody(required = false) CompleteOrderRequest request
+            @PathVariable("id") Long id
     ) {
-        String verifyCode = request != null ? request.verifyCode() : null;
-        return Result.ok(orderService.completeOrder(principal.userId(), id, verifyCode));
+        return Result.ok(orderService.completeOrder(principal.userId(), id));
     }
 
     @PostMapping("/{id:\\d+}/cancel-request")

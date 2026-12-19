@@ -23,7 +23,6 @@ public class OrderEntity {
     private String status;
     private Long pickupPointId;
     private String meetupTimeNote;
-    private String verifyCode;
     private LocalDateTime confirmExpireAt;
     private LocalDateTime meetupExpireAt;
     private Long cancelRequestedBy;
@@ -122,14 +121,6 @@ public class OrderEntity {
 
     public void setMeetupTimeNote(String meetupTimeNote) {
         this.meetupTimeNote = meetupTimeNote;
-    }
-
-    public String getVerifyCode() {
-        return verifyCode;
-    }
-
-    public void setVerifyCode(String verifyCode) {
-        this.verifyCode = verifyCode;
     }
 
     public LocalDateTime getConfirmExpireAt() {

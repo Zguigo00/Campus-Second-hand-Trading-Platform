@@ -14,7 +14,7 @@ export interface AvailableOrderActions {
   canSellerReject: boolean
   canBuyerCancelPending: boolean
   canBuyerComplete: boolean
-  canSellerCompleteWithCode: boolean
+  canSellerComplete: boolean
   canRequestMutualCancel: boolean
   canRespondToCancelRequest: boolean
   waitingForCounterpartyCancelApproval: boolean
@@ -42,7 +42,7 @@ export function getAvailableOrderActions(
     canSellerReject: isSeller && isPending,
     canBuyerCancelPending: isBuyer && isPending,
     canBuyerComplete: isBuyer && isMeetup,
-    canSellerCompleteWithCode: isSeller && isMeetup,
+    canSellerComplete: isSeller && isMeetup,
     canRequestMutualCancel: isParticipant && isMeetup && !hasCancelRequest,
     canRespondToCancelRequest: isParticipant && isMeetup && hasCancelRequest && order.cancelRequestedBy !== currentUserId,
     waitingForCounterpartyCancelApproval: isParticipant && isMeetup && hasCancelRequest && order.cancelRequestedBy === currentUserId

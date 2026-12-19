@@ -15,7 +15,6 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             SET status = 'MEETUP_PENDING',
                 pickup_point_id = #{pickupPointId},
                 meetup_time_note = #{meetupTimeNote},
-                verify_code = #{verifyCode},
                 meetup_expire_at = #{meetupExpireAt},
                 version = version + 1
             WHERE id = #{orderId}
@@ -28,7 +27,6 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("sellerId") Long sellerId,
             @Param("pickupPointId") Long pickupPointId,
             @Param("meetupTimeNote") String meetupTimeNote,
-            @Param("verifyCode") String verifyCode,
             @Param("meetupExpireAt") LocalDateTime meetupExpireAt,
             @Param("expectedVersion") Integer expectedVersion
     );

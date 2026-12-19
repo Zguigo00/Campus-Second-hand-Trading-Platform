@@ -90,7 +90,7 @@ class OrderControllerSecurityTest {
                 20L, "买家", 100, 10L, "卖家", 100,
                 1, new BigDecimal("120.00"), new BigDecimal("120.00"),
                 OrderStatus.PENDING_CONFIRM, 1L, "图书馆南门", "明晚7点",
-                null, LocalDateTime.now(OrderService.APP_ZONE).plusHours(24), null,
+                LocalDateTime.now(OrderService.APP_ZONE).plusHours(24), null,
                 null, null, null, null, null, LocalDateTime.now(OrderService.APP_ZONE)
         );
         when(orderService.placeOrder(eq(20L), any())).thenReturn(detail);
@@ -102,7 +102,25 @@ class OrderControllerSecurityTest {
                         .content("{\"itemId\":100,\"quantity\":1,\"pickupPointId\":1,\"meetupTimeNote\":\"明晚7点\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(501))
-                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRM"));
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRM"))
+                .andExpect(jsonPath("$.data.verifyCode").doesNotExist());
+
+        OrderDetailData completed = new OrderDetailData(
+                501L, "ORD20261219001", 100L, "机械键盘", null,
+                20L, "买家", 100, 10L, "卖家", 100,
+                1, new BigDecimal("120.00"), new BigDecimal("120.00"),
+                OrderStatus.COMPLETED, 1L, "图书馆南门", "明晚7点",
+                LocalDateTime.now(OrderService.APP_ZONE).plusHours(24),
+                LocalDateTime.now(OrderService.APP_ZONE).plusDays(7),
+                null, null, null, LocalDateTime.now(OrderService.APP_ZONE), null,
+                LocalDateTime.now(OrderService.APP_ZONE)
+        );
+        when(orderService.completeOrder(20L, 501L)).thenReturn(completed);
+
+        mockMvc.perform(post("/api/orders/501/complete")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
     }
 
     @Test

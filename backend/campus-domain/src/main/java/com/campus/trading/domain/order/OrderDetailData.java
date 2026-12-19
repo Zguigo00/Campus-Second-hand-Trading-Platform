@@ -22,7 +22,6 @@ public record OrderDetailData(
         Long pickupPointId,
         String pickupPointName,
         String meetupTimeNote,
-        String verifyCode,
         LocalDateTime confirmExpireAt,
         LocalDateTime meetupExpireAt,
         Long cancelRequestedBy,

@@ -68,7 +68,7 @@ class NotificationControllerTest {
         String token = jwtTokenProvider.generateAccessToken(20L, "STUDENT");
 
         NotificationData item = new NotificationData(
-                1L, NotificationType.ORDER_CONFIRMED, "卖家已接单", "请前往订单详情查看6位核销码",
+                1L, NotificationType.ORDER_CONFIRMED, "卖家已接单", "请按约定时间前往校内自提点当面验货交款",
                 "ORDER", 501L, false, LocalDateTime.now(OrderService.APP_ZONE)
         );
         when(notificationService.listNotifications(20L, false, 1, 20))

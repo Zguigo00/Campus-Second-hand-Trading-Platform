@@ -26,16 +26,11 @@ import com.campus.trading.domain.user.UserEntity;
 import com.campus.trading.domain.user.UserMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -56,9 +51,6 @@ public class OrderService {
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
     private static final DateTimeFormatter ORDER_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final String ITEM_LOCK_PREFIX = "lock:item:";
-    private static final String VERIFY_FAIL_PREFIX = "order:verify_fail:";
-    private static final int MAX_VERIFY_FAILURES = 5;
-    private static final Duration VERIFY_LOCKOUT_TTL = Duration.ofMinutes(15);
     private static final int LOCK_MAX_ATTEMPTS = 3;
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -69,7 +61,6 @@ public class OrderService {
     private final PickupPointMapper pickupPointMapper;
     private final OutboxEventMapper outboxEventMapper;
     private final RedisLuaDistributedLock distributedLock;
-    private final StringRedisTemplate stateRedisTemplate;
     private final ItemCacheEvictor itemCacheEvictor;
     private final NotificationService notificationService;
     private final StorageService storageService;
@@ -85,7 +76,6 @@ public class OrderService {
             PickupPointMapper pickupPointMapper,
             OutboxEventMapper outboxEventMapper,
             RedisLuaDistributedLock distributedLock,
-            @Qualifier("stateRedisTemplate") StringRedisTemplate stateRedisTemplate,
             ItemCacheEvictor itemCacheEvictor,
             NotificationService notificationService,
             StorageService storageService,
@@ -100,7 +90,6 @@ public class OrderService {
         this.pickupPointMapper = pickupPointMapper;
         this.outboxEventMapper = outboxEventMapper;
         this.distributedLock = distributedLock;
-        this.stateRedisTemplate = stateRedisTemplate;
         this.itemCacheEvictor = itemCacheEvictor;
         this.notificationService = notificationService;
         this.storageService = storageService;
@@ -178,7 +167,7 @@ public class OrderService {
         } finally {
             releaseItemLock(lockKey, lockToken);
         }
-        return toDetailData(created, buyerId);
+        return toDetailData(created);
     }
 
     public OrderDetailData confirmOrder(Long sellerId, Long orderId, Long pickupPointId, String meetupTimeNote) {
@@ -199,7 +188,6 @@ public class OrderService {
             Long resolvedPickupId = pickupPointId != null ? pickupPointId : order.getPickupPointId();
             validatePickupPoint(resolvedPickupId);
             String resolvedNote = sanitizedNote != null ? sanitizedNote : order.getMeetupTimeNote();
-            String verifyCode = String.format("%06d", secureRandom.nextInt(1_000_000));
             LocalDateTime meetupExpireAt = now.plus(orderProperties.getMeetupTimeout());
 
             int updated = orderMapper.confirmOrder(
@@ -207,7 +195,6 @@ public class OrderService {
                     sellerId,
                     resolvedPickupId,
                     resolvedNote,
-                    verifyCode,
                     meetupExpireAt,
                     order.getVersion()
             );
@@ -219,7 +206,7 @@ public class OrderService {
                     order.getBuyerId(),
                     NotificationType.ORDER_CONFIRMED,
                     "卖家已确认接单",
-                    "订单 " + order.getOrderNo() + " 已接单，请前往订单详情查看 6 位面交核销码并按约定时间自提。",
+                    "订单 " + order.getOrderNo() + " 卖家已接单，请按约定时间前往校内自提点当面验货交款。",
                     "ORDER",
                     orderId
             );
@@ -267,7 +254,7 @@ public class OrderService {
         return getOrderDetail(sellerId, orderId);
     }
 
-    public OrderDetailData completeOrder(Long actorId, Long orderId, String verifyCode) {
+    public OrderDetailData completeOrder(Long actorId, Long orderId) {
         transactionTemplate.executeWithoutResult(status -> {
             OrderEntity order = requireOrder(orderId);
             if (actorId == null) {
@@ -280,14 +267,6 @@ public class OrderService {
             }
             if (!OrderStatus.MEETUP_PENDING.name().equals(order.getStatus())) {
                 throw new BusinessException(ErrorCode.CONFLICT, "仅待面交状态订单可确认完成");
-            }
-            if (isSeller) {
-                ensureVerifyNotLockedOut(orderId);
-                if (verifyCode == null || order.getVerifyCode() == null || !constantTimeEquals(verifyCode.trim(), order.getVerifyCode())) {
-                    recordVerifyFailure(orderId);
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "6位面交核销码不正确");
-                }
-                clearVerifyFailures(orderId);
             }
             int updated = orderMapper.completeMeetupOrder(orderId, LocalDateTime.now(APP_ZONE), order.getVersion());
             if (updated != 1) {
@@ -447,7 +426,7 @@ public class OrderService {
                             order.getBuyerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单超过7天面交保护期已关闭",
-                            "订单 " + order.getOrderNo() + " 超过7天未完成核销，系统已自动关闭。",
+                            "订单 " + order.getOrderNo() + " 超过7天未完成面交确认，系统已自动关闭。",
                             "ORDER",
                             orderId
                     );
@@ -455,7 +434,7 @@ public class OrderService {
                             order.getSellerId(),
                             NotificationType.ORDER_CANCELLED,
                             "订单超过7天面交保护期已关闭",
-                            "订单 " + order.getOrderNo() + " 超过7天未完成核销，系统已自动关闭并回补库存。",
+                            "订单 " + order.getOrderNo() + " 超过7天未完成面交确认，系统已自动关闭并回补库存。",
                             "ORDER",
                             orderId
                     );
@@ -472,7 +451,7 @@ public class OrderService {
     public OrderDetailData getOrderDetail(Long actorId, Long orderId) {
         OrderEntity order = requireOrder(orderId);
         requireParticipant(actorId, order);
-        return toDetailData(order, actorId);
+        return toDetailData(order);
     }
 
     public PageResult<OrderSummaryData> listOrders(Long actorId, String role, OrderStatus statusFilter, int page, int size) {
@@ -565,39 +544,6 @@ public class OrderService {
             log.error("Inventory invariant violation during {}: orderId={}, itemId={}, quantity={}, updated={}",
                     action, orderId, itemId, quantity, updated);
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "商品库存状态异常，操作已回滚");
-        }
-    }
-
-    private void ensureVerifyNotLockedOut(Long orderId) {
-        try {
-            String raw = stateRedisTemplate.opsForValue().get(VERIFY_FAIL_PREFIX + orderId);
-            if (raw != null && Long.parseLong(raw) >= MAX_VERIFY_FAILURES) {
-                throw new BusinessException(ErrorCode.RATE_LIMITED, "核销码连续错误次数过多，请 15 分钟后再试或由买家直接确认收货");
-            }
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            log.warn("Failed to check verify-code lockout for order {}: {}", orderId, ex.getMessage());
-        }
-    }
-
-    private void recordVerifyFailure(Long orderId) {
-        try {
-            String key = VERIFY_FAIL_PREFIX + orderId;
-            Long count = stateRedisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1L) {
-                stateRedisTemplate.expire(key, VERIFY_LOCKOUT_TTL);
-            }
-        } catch (Exception ex) {
-            log.warn("Failed to record verify-code failure for order {}: {}", orderId, ex.getMessage());
-        }
-    }
-
-    private void clearVerifyFailures(Long orderId) {
-        try {
-            stateRedisTemplate.delete(VERIFY_FAIL_PREFIX + orderId);
-        } catch (Exception ex) {
-            log.warn("Failed to clear verify-code failure counter for order {}: {}", orderId, ex.getMessage());
         }
     }
 
@@ -696,22 +642,13 @@ public class OrderService {
         return "ORD" + ts + suffix;
     }
 
-    private boolean constantTimeEquals(String a, String b) {
-        return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private OrderDetailData toDetailData(OrderEntity o, Long viewerId) {
+    private OrderDetailData toDetailData(OrderEntity o) {
         ItemEntity item = itemMapper.selectById(o.getItemId());
         UserEntity buyer = userMapper.selectById(o.getBuyerId());
         UserEntity seller = userMapper.selectById(o.getSellerId());
         PickupPointEntity pickup = pickupPointMapper.selectById(o.getPickupPointId());
         Map<Long, String> coverMap = loadCoverUrls(Set.of(o.getItemId()));
         OrderStatus status = OrderStatus.valueOf(o.getStatus());
-
-        // Verify code is strictly private to buyer while order is MEETUP_PENDING
-        String visibleVerifyCode = (viewerId.equals(o.getBuyerId()) && status == OrderStatus.MEETUP_PENDING)
-                ? o.getVerifyCode()
-                : null;
 
         return new OrderDetailData(
                 o.getId(),
@@ -732,7 +669,6 @@ public class OrderService {
                 o.getPickupPointId(),
                 pickup != null ? pickup.getName() : "校内自提点",
                 o.getMeetupTimeNote(),
-                visibleVerifyCode,
                 o.getConfirmExpireAt(),
                 o.getMeetupExpireAt(),
                 o.getCancelRequestedBy(),

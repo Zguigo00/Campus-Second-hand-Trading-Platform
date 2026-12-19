@@ -296,7 +296,7 @@ class OrderConcurrencyIntegrationTest {
         assertThat(itemMapper.updateById(patch1)).isEqualTo(1);
 
         orderService.confirmOrder(seller.getId(), order1.id(), 1L, "图书馆");
-        orderService.completeOrder(buyer.getId(), order1.id(), null);
+        orderService.completeOrder(buyer.getId(), order1.id());
 
         ItemEntity completedItem = itemMapper.selectById(item1.getId());
         assertThat(completedItem.getStock()).isEqualTo(0);

@@ -35,8 +35,16 @@ describe('orderActions view helpers', () => {
       20
     )
     expect(meetupBuyer.canBuyerComplete).toBe(true)
-    expect(meetupBuyer.canSellerCompleteWithCode).toBe(false)
+    expect(meetupBuyer.canSellerComplete).toBe(false)
     expect(meetupBuyer.canRequestMutualCancel).toBe(true)
+
+    const meetupSeller = getAvailableOrderActions(
+      { status: 'MEETUP_PENDING', buyerId: 20, sellerId: 10, cancelRequestedBy: null },
+      10
+    )
+    expect(meetupSeller.canSellerComplete).toBe(true)
+    expect(meetupSeller.canBuyerComplete).toBe(false)
+    expect(meetupSeller.canRequestMutualCancel).toBe(true)
 
     const meetupCancelRequestedByBuyer = getAvailableOrderActions(
       { status: 'MEETUP_PENDING', buyerId: 20, sellerId: 10, cancelRequestedBy: 20 },

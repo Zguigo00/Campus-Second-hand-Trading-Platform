@@ -40,7 +40,6 @@ const confirmPickupPointId = ref<number | null>(null)
 const confirmMeetupNote = ref('')
 const reportDialogVisible = ref(false)
 
-const sellerVerifyCodeInput = ref('')
 const reviews = ref<OrderReview[]>([])
 const loadingReviews = ref(false)
 const reviewsLoadError = ref(false)
@@ -127,7 +126,7 @@ async function handleSellerConfirm() {
       meetupTimeNote: confirmMeetupNote.value.trim() || null
     })
     confirmDialogVisible.value = false
-    ElMessage.success('已确认接单，系统已生成 6 位面交核销码发送给买家')
+    ElMessage.success('已确认接单，请按约定时间地点与买家校内面交')
   } catch (err: unknown) {
     showApiError(err, '接单失败')
   } finally {
@@ -196,21 +195,22 @@ async function handleBuyerComplete() {
   }
 }
 
-async function handleSellerCompleteWithCode() {
+async function handleSellerComplete() {
   if (!order.value) return
-  const code = sellerVerifyCodeInput.value.trim()
-  if (!/^\d{6}$/.test(code)) {
-    ElMessage.warning('请输入买家出示的 6 位数字面交核销码')
-    return
-  }
-  submitting.value = true
   try {
-    order.value = await completeOrderApi(order.value.id, code)
-    sellerVerifyCodeInput.value = ''
-    ElMessage.success('核销成功，交易已完成！')
+    await ElMessageBox.confirm(
+      '请确认已完成线下当面交货与站外收款，确认后订单将完成且不可撤销。',
+      '确认已完成面交',
+      { confirmButtonText: '确认完成交易', cancelButtonText: '再等等', type: 'warning' }
+    )
+    submitting.value = true
+    order.value = await completeOrderApi(order.value.id)
+    ElMessage.success('交易已完成！')
     void loadReviews(order.value.id)
   } catch (err: unknown) {
-    showApiError(err, '核销失败')
+    if (err !== 'cancel' && err !== 'close') {
+      showApiError(err, '确认完成失败')
+    }
   } finally {
     submitting.value = false
   }
@@ -334,7 +334,6 @@ async function showApiError(err: unknown, fallback: string) {
 watch(
   () => route.params.id,
   () => {
-    sellerVerifyCodeInput.value = ''
     confirmDialogVisible.value = false
     reportDialogVisible.value = false
     reviewLoadSeq++
@@ -369,7 +368,7 @@ onMounted(loadOrder)
       <el-steps v-if="order.status !== 'CANCELLED'" :active="activeStep" finish-status="success" align-center class="my-20">
         <el-step title="预订锁单" description="原子锁定库存" />
         <el-step title="卖家接单" description="约定面交时间地点" />
-        <el-step title="校内面交" description="线下验货付款与核销" />
+        <el-step title="校内面交" description="线下验货付款并确认完成" />
       </el-steps>
 
       <el-alert
@@ -381,13 +380,6 @@ onMounted(loadOrder)
         :description="`关闭时间：${formatDateTime(order.cancelledAt)}`"
         class="my-16"
       />
-
-      <!-- 买家专属 6 位面交核销码展示 -->
-      <div v-if="actions.isBuyer && order.status === 'MEETUP_PENDING' && order.verifyCode" class="verify-code-box">
-        <div class="verify-label">您的 6 位面交核销码（仅买家可见）</div>
-        <div class="verify-code">{{ order.verifyCode }}</div>
-        <div class="verify-tip">请于校内自提点当面验货并站外付款后，将此核销码出示给卖家，或直接点击下方“确认已当面收货”。</div>
-      </div>
 
       <!-- 协商取消横幅 -->
       <el-alert
@@ -468,18 +460,10 @@ onMounted(loadOrder)
           </el-button>
         </template>
 
-        <template v-if="actions.canSellerCompleteWithCode">
-          <div class="verify-input-row">
-            <el-input
-              v-model="sellerVerifyCodeInput"
-              maxlength="6"
-              placeholder="输入买家 6 位面交核销码"
-              style="width: 220px"
-            />
-            <el-button type="success" :loading="submitting" @click="handleSellerCompleteWithCode">
-              核销并完成订单
-            </el-button>
-          </div>
+        <template v-if="actions.canSellerComplete">
+          <el-button type="success" size="large" :loading="submitting" @click="handleSellerComplete">
+            确认已完成面交
+          </el-button>
         </template>
 
         <template v-if="actions.canRequestMutualCancel">
@@ -600,32 +584,6 @@ onMounted(loadOrder)
   color: var(--campus-muted);
   margin-top: 4px;
 }
-.verify-code-box {
-  background: var(--campus-subtle);
-  border: 1px dashed var(--campus-border-strong);
-  border-radius: var(--campus-radius-md);
-  padding: 20px;
-  text-align: center;
-  margin: 18px 0;
-}
-.verify-label {
-  font-size: 12px;
-  color: var(--campus-muted);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.verify-code {
-  font-size: 34px;
-  font-weight: 800;
-  letter-spacing: 10px;
-  color: var(--campus-ink);
-  margin: 8px 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-.verify-tip {
-  font-size: 12px;
-  color: var(--campus-muted);
-}
 .item-link {
   color: var(--campus-ink);
   text-decoration: none;
@@ -643,11 +601,6 @@ onMounted(loadOrder)
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  align-items: center;
-}
-.verify-input-row {
-  display: inline-flex;
-  gap: 8px;
   align-items: center;
 }
 .review-title {
