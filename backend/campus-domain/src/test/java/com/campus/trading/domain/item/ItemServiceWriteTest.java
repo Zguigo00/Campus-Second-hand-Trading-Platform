@@ -1,0 +1,240 @@
+package com.campus.trading.domain.item;
+
+import com.campus.trading.common.api.ErrorCode;
+import com.campus.trading.common.exception.BusinessException;
+import com.campus.trading.common.sensitive.DfaSensitiveWordFilter;
+import com.campus.trading.domain.auth.TurnstileVerifier;
+import com.campus.trading.domain.media.MediaUploadService;
+import com.campus.trading.domain.storage.StorageBucketType;
+import com.campus.trading.domain.storage.StorageService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class ItemServiceWriteTest {
+
+    @Mock
+    private ItemMapper itemMapper;
+
+    @Mock
+    private ItemImageMapper itemImageMapper;
+
+    @Mock
+    private MediaUploadService mediaUploadService;
+
+    @Mock
+    private TurnstileVerifier turnstileVerifier;
+
+    @Mock
+    private StorageService storageService;
+
+    @Mock
+    private ItemCacheEvictor cacheEvictor;
+
+    private DfaSensitiveWordFilter sensitiveWordFilter;
+    private ItemService itemService;
+
+    @BeforeEach
+    void setUp() {
+        sensitiveWordFilter = new DfaSensitiveWordFilter(List.of("刷单", "代考"));
+        lenient().when(storageService.buildPublicUrl(any())).thenAnswer(inv -> "https://img.example.com/" + inv.getArgument(0));
+        itemService = new ItemService(
+                itemMapper,
+                itemImageMapper,
+                mediaUploadService,
+                sensitiveWordFilter,
+                turnstileVerifier,
+                storageService,
+                cacheEvictor
+        );
+    }
+
+    @Test
+    void createItemRejectsSensitiveWordsBeforePersisting() {
+        ItemService.CreateItemCommand cmd = new ItemService.CreateItemCommand(
+                "高薪校园刷单兼职教材",
+                "描述正常",
+                new BigDecimal("25.00"),
+                null,
+                ItemCondition.GOOD,
+                1L, 1L, 1L, 1,
+                List.of("items/10/202612/a.jpg"),
+                "tok"
+        );
+
+        assertThatThrownBy(() -> itemService.createItem(10L, cmd, "127.0.0.1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        verify(itemMapper, never()).insert(any(ItemEntity.class));
+    }
+
+    @Test
+    void createItemValidatesTurnstileBindsMediaSavesImagesAndEvictsCache() {
+        doAnswer(inv -> {
+            ItemEntity e = inv.getArgument(0);
+            e.setId(501L);
+            return 1;
+        }).when(itemMapper).insert(any(ItemEntity.class));
+
+        ItemService.CreateItemCommand cmd = new ItemService.CreateItemCommand(
+                "高等数学同济第七版",
+                "九成新无笔记，图书馆南门自提",
+                new BigDecimal("28.50"),
+                new BigDecimal("58.00"),
+                ItemCondition.LIKE_NEW,
+                1L, 1L, 1L, 2,
+                List.of("items/10/202612/cover.jpg", "items/10/202612/inner.jpg"),
+                "turnstile-tok"
+        );
+
+        ItemDetailData created = itemService.createItem(10L, cmd, "203.0.113.5");
+
+        verify(turnstileVerifier).verify("turnstile-tok", "publish_item", "203.0.113.5");
+        verify(mediaUploadService).validateAndBindKeys(
+                10L, StorageBucketType.PUBLIC_ITEMS, List.of("items/10/202612/cover.jpg", "items/10/202612/inner.jpg")
+        );
+
+        ArgumentCaptor<ItemEntity> captor = ArgumentCaptor.forClass(ItemEntity.class);
+        verify(itemMapper).insert(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo(ItemStatus.ON_SALE);
+        assertThat(captor.getValue().getLockedStock()).isZero();
+        assertThat(captor.getValue().getCoverImageKey()).isEqualTo("items/10/202612/cover.jpg");
+        verify(itemImageMapper, times(2)).insert(any(ItemImageEntity.class));
+        verify(cacheEvictor).evictItemAfterCommit(501L);
+
+        assertThat(created.id()).isEqualTo(501L);
+        assertThat(created.imageUrls()).containsExactly(
+                "https://img.example.com/items/10/202612/cover.jpg",
+                "https://img.example.com/items/10/202612/inner.jpg"
+        );
+    }
+
+    @Test
+    void updateItemRejectsNonOwnerWithForbidden() {
+        ItemEntity existing = sampleItem(601L, 10L, ItemStatus.ON_SALE, 1, 0);
+        when(itemMapper.selectById(601L)).thenReturn(existing);
+
+        ItemService.UpdateItemCommand cmd = new ItemService.UpdateItemCommand(
+                "新标题", "新描述", new BigDecimal("30.00"), null,
+                ItemCondition.GOOD, 1L, 1L, 1L, 1, List.of("items/99/202612/x.jpg")
+        );
+
+        assertThatThrownBy(() -> itemService.updateItem(99L, 601L, cmd))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void updateItemWithLockedStockForbidsCoreFieldChangesAndStockDecreaseButAllowsStockIncrease() {
+        ItemEntity partiallyLocked = sampleItem(701L, 10L, ItemStatus.ON_SALE, 1, 2);
+        when(itemMapper.selectById(701L)).thenReturn(partiallyLocked);
+        when(itemImageMapper.selectList(any())).thenReturn(List.of(sampleImage(701L, "items/10/202612/1.jpg", 0)));
+
+        // Changing price while locked_stock > 0 -> CONFLICT
+        ItemService.UpdateItemCommand priceChange = new ItemService.UpdateItemCommand(
+                partiallyLocked.getTitle(), partiallyLocked.getDescription(), new BigDecimal("99.00"), partiallyLocked.getOriginalPrice(),
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
+                partiallyLocked.getPickupPointId(), 1, List.of("items/10/202612/1.jpg")
+        );
+        assertThatThrownBy(() -> itemService.updateItem(10L, 701L, priceChange))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        // Decreasing stock while locked_stock > 0 -> CONFLICT
+        ItemService.UpdateItemCommand decreaseStock = new ItemService.UpdateItemCommand(
+                partiallyLocked.getTitle(), partiallyLocked.getDescription(), partiallyLocked.getPrice(), partiallyLocked.getOriginalPrice(),
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
+                partiallyLocked.getPickupPointId(), 0, List.of("items/10/202612/1.jpg")
+        );
+        assertThatThrownBy(() -> itemService.updateItem(10L, 701L, decreaseStock))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        // Increasing remaining stock while keeping all other fields unchanged -> ALLOWED
+        ItemService.UpdateItemCommand increaseStock = new ItemService.UpdateItemCommand(
+                partiallyLocked.getTitle(), partiallyLocked.getDescription(), partiallyLocked.getPrice(), partiallyLocked.getOriginalPrice(),
+                partiallyLocked.getItemCondition(), partiallyLocked.getCategoryId(), partiallyLocked.getCollegeId(),
+                partiallyLocked.getPickupPointId(), 4, List.of("items/10/202612/1.jpg")
+        );
+        ItemDetailData updated = itemService.updateItem(10L, 701L, increaseStock);
+        assertThat(updated.stock()).isEqualTo(4);
+        verify(itemMapper).updateById(any(ItemEntity.class));
+        verify(cacheEvictor).evictItemAfterCommit(701L);
+    }
+
+    @Test
+    void offShelfAllowedWhilePartiallyLockedAndOnShelfRejectsRemovedOrSoldOrZeroStock() {
+        ItemEntity partiallyLocked = sampleItem(801L, 10L, ItemStatus.ON_SALE, 1, 1);
+        when(itemMapper.selectById(801L)).thenReturn(partiallyLocked);
+
+        itemService.offShelf(10L, 801L);
+        assertThat(partiallyLocked.getStatus()).isEqualTo(ItemStatus.OFF_SHELF);
+        verify(cacheEvictor).evictItemAfterCommit(801L);
+
+        ItemEntity removed = sampleItem(802L, 10L, ItemStatus.REMOVED, 1, 0);
+        when(itemMapper.selectById(802L)).thenReturn(removed);
+        assertThatThrownBy(() -> itemService.onShelf(10L, 802L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        ItemEntity zeroStock = sampleItem(803L, 10L, ItemStatus.OFF_SHELF, 0, 1);
+        when(itemMapper.selectById(803L)).thenReturn(zeroStock);
+        assertThatThrownBy(() -> itemService.onShelf(10L, 803L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    private ItemEntity sampleItem(Long id, Long sellerId, ItemStatus status, int stock, int lockedStock) {
+        ItemEntity e = new ItemEntity();
+        e.setId(id);
+        e.setSellerId(sellerId);
+        e.setCategoryId(1L);
+        e.setCollegeId(1L);
+        e.setPickupPointId(1L);
+        e.setTitle("线性代数教材");
+        e.setDescription("九五新，附习题册");
+        e.setPrice(new BigDecimal("20.00"));
+        e.setOriginalPrice(new BigDecimal("45.00"));
+        e.setItemCondition(ItemCondition.LIKE_NEW);
+        e.setStatus(status);
+        e.setStock(stock);
+        e.setLockedStock(lockedStock);
+        e.setViewCount(0L);
+        e.setCoverImageKey("items/10/202612/1.jpg");
+        e.setVersion(0);
+        return e;
+    }
+
+    private ItemImageEntity sampleImage(Long itemId, String key, int order) {
+        ItemImageEntity img = new ItemImageEntity();
+        img.setItemId(itemId);
+        img.setObjectKey(key);
+        img.setSortOrder(order);
+        return img;
+    }
+}
