@@ -17,6 +17,8 @@ import com.campus.trading.domain.item.ItemImageEntity;
 import com.campus.trading.domain.item.ItemImageMapper;
 import com.campus.trading.domain.item.ItemMapper;
 import com.campus.trading.domain.item.ItemStatus;
+import com.campus.trading.domain.notification.NotificationService;
+import com.campus.trading.domain.notification.NotificationType;
 import com.campus.trading.domain.reference.PickupPointEntity;
 import com.campus.trading.domain.reference.PickupPointMapper;
 import com.campus.trading.domain.storage.StorageService;
@@ -69,6 +71,7 @@ public class OrderService {
     private final RedisLuaDistributedLock distributedLock;
     private final StringRedisTemplate stateRedisTemplate;
     private final ItemCacheEvictor itemCacheEvictor;
+    private final NotificationService notificationService;
     private final StorageService storageService;
     private final DfaSensitiveWordFilter sensitiveWordFilter;
     private final OrderProperties orderProperties;
@@ -84,6 +87,7 @@ public class OrderService {
             RedisLuaDistributedLock distributedLock,
             @Qualifier("stateRedisTemplate") StringRedisTemplate stateRedisTemplate,
             ItemCacheEvictor itemCacheEvictor,
+            NotificationService notificationService,
             StorageService storageService,
             DfaSensitiveWordFilter sensitiveWordFilter,
             OrderProperties orderProperties,
@@ -98,6 +102,7 @@ public class OrderService {
         this.distributedLock = distributedLock;
         this.stateRedisTemplate = stateRedisTemplate;
         this.itemCacheEvictor = itemCacheEvictor;
+        this.notificationService = notificationService;
         this.storageService = storageService;
         this.sensitiveWordFilter = sensitiveWordFilter;
         this.orderProperties = orderProperties;
@@ -159,6 +164,14 @@ public class OrderService {
                 orderMapper.insert(order);
 
                 insertOutboxEvent(OutboxEventType.ORDER_CONFIRM_TIMEOUT, order.getId(), OrderStatus.PENDING_CONFIRM, confirmExpireAt);
+                notificationService.notifyUser(
+                        item.getSellerId(),
+                        NotificationType.ORDER_CREATED,
+                        "您有新的商品预订订单",
+                        "有同学预订了您的「" + item.getTitle() + "」（" + command.quantity() + "件），请在规定时间内确认接单。",
+                        "ORDER",
+                        order.getId()
+                );
                 itemCacheEvictor.evictItemAfterCommit(item.getId());
                 return order;
             });
@@ -202,6 +215,14 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
             insertOutboxEvent(OutboxEventType.ORDER_MEETUP_TIMEOUT, orderId, OrderStatus.MEETUP_PENDING, meetupExpireAt);
+            notificationService.notifyUser(
+                    order.getBuyerId(),
+                    NotificationType.ORDER_CONFIRMED,
+                    "卖家已确认接单",
+                    "订单 " + order.getOrderNo() + " 已接单，请前往订单详情查看 6 位面交核销码并按约定时间自提。",
+                    "ORDER",
+                    orderId
+            );
         });
         return getOrderDetail(sellerId, orderId);
     }
@@ -214,6 +235,14 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "仅买家可取消该预订");
             }
             cancelPendingInternal(order, sanitizedReason != null ? sanitizedReason : "买家主动取消");
+            notificationService.notifyUser(
+                    order.getSellerId(),
+                    NotificationType.ORDER_CANCELLED,
+                    "买家已取消预订订单",
+                    "订单 " + order.getOrderNo() + " 已被买家取消，商品库存已自动回补。",
+                    "ORDER",
+                    orderId
+            );
         });
         return getOrderDetail(buyerId, orderId);
     }
@@ -226,6 +255,14 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "仅卖家可拒绝接单");
             }
             cancelPendingInternal(order, sanitizedReason != null ? sanitizedReason : "卖家拒绝接单");
+            notificationService.notifyUser(
+                    order.getBuyerId(),
+                    NotificationType.ORDER_CANCELLED,
+                    "卖家已拒绝接单",
+                    "订单 " + order.getOrderNo() + " 已被卖家拒绝接单。",
+                    "ORDER",
+                    orderId
+            );
         });
         return getOrderDetail(sellerId, orderId);
     }
@@ -258,6 +295,15 @@ public class OrderService {
             }
             int stockUpdated = itemMapper.consumeLockedStockOnComplete(order.getItemId(), order.getQuantity());
             requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "consumeLockedStockOnComplete");
+            Long counterpartyId = isBuyer ? order.getSellerId() : order.getBuyerId();
+            notificationService.notifyUser(
+                    counterpartyId,
+                    NotificationType.ORDER_COMPLETED,
+                    "面交订单已完成",
+                    "订单 " + order.getOrderNo() + " 已确认完成，现在可以互相评价并累积信用分。",
+                    "ORDER",
+                    orderId
+            );
             itemCacheEvictor.evictItemAfterCommit(order.getItemId());
         });
         return getOrderDetail(actorId, orderId);
@@ -281,6 +327,15 @@ public class OrderService {
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
+            Long counterpartyId = actorId.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
+            notificationService.notifyUser(
+                    counterpartyId,
+                    NotificationType.ORDER_CANCEL_REQUESTED,
+                    "对方发起了协商取消申请",
+                    "订单 " + order.getOrderNo() + " 有新的协商取消申请（原因：" + sanitizedReason + "），请及时处理。",
+                    "ORDER",
+                    orderId
+            );
         });
         return getOrderDetail(actorId, orderId);
     }
@@ -304,6 +359,14 @@ public class OrderService {
             }
             int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
             requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "approveMeetupCancel");
+            notificationService.notifyUser(
+                    order.getCancelRequestedBy(),
+                    NotificationType.ORDER_CANCELLED,
+                    "对方已同意协商取消",
+                    "订单 " + order.getOrderNo() + " 已协商取消，商品库存已回补。",
+                    "ORDER",
+                    orderId
+            );
             itemCacheEvictor.evictItemAfterCommit(order.getItemId());
         });
         return getOrderDetail(actorId, orderId);
@@ -326,6 +389,14 @@ public class OrderService {
             if (updated != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变更，请刷新后重试");
             }
+            notificationService.notifyUser(
+                    order.getCancelRequestedBy(),
+                    NotificationType.SYSTEM,
+                    "协商取消申请已被拒绝",
+                    "对方拒绝了订单 " + order.getOrderNo() + " 的取消申请，订单保持待面交状态。",
+                    "ORDER",
+                    orderId
+            );
         });
         return getOrderDetail(actorId, orderId);
     }
@@ -346,6 +417,22 @@ public class OrderService {
                     int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
                     requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredPendingOrder");
                     userMapper.adjustCreditScore(order.getSellerId(), -1);
+                    notificationService.notifyUser(
+                            order.getBuyerId(),
+                            NotificationType.ORDER_CANCELLED,
+                            "订单因卖家超时未接单已关闭",
+                            "订单 " + order.getOrderNo() + " 超过接单时限已自动关闭，商品已释放。",
+                            "ORDER",
+                            orderId
+                    );
+                    notificationService.notifyUser(
+                            order.getSellerId(),
+                            NotificationType.ORDER_CANCELLED,
+                            "订单超时未接单已自动关闭（信用分 -1）",
+                            "订单 " + order.getOrderNo() + " 超时未响应已自动关闭并扣除 1 分信用，库存已恢复。",
+                            "ORDER",
+                            orderId
+                    );
                     itemCacheEvictor.evictItemAfterCommit(order.getItemId());
                     return true;
                 }
@@ -356,6 +443,22 @@ public class OrderService {
                 if (updated == 1) {
                     int stockUpdated = itemMapper.releaseLockedStock(order.getItemId(), order.getQuantity());
                     requireItemStockMutation(stockUpdated, orderId, order.getItemId(), order.getQuantity(), "cancelExpiredMeetupOrder");
+                    notificationService.notifyUser(
+                            order.getBuyerId(),
+                            NotificationType.ORDER_CANCELLED,
+                            "订单超过7天面交保护期已关闭",
+                            "订单 " + order.getOrderNo() + " 超过7天未完成核销，系统已自动关闭。",
+                            "ORDER",
+                            orderId
+                    );
+                    notificationService.notifyUser(
+                            order.getSellerId(),
+                            NotificationType.ORDER_CANCELLED,
+                            "订单超过7天面交保护期已关闭",
+                            "订单 " + order.getOrderNo() + " 超过7天未完成核销，系统已自动关闭并回补库存。",
+                            "ORDER",
+                            orderId
+                    );
                     itemCacheEvictor.evictItemAfterCommit(order.getItemId());
                     return true;
                 }

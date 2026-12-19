@@ -13,6 +13,7 @@ import com.campus.trading.domain.item.ItemEntity;
 import com.campus.trading.domain.item.ItemImageMapper;
 import com.campus.trading.domain.item.ItemMapper;
 import com.campus.trading.domain.item.ItemStatus;
+import com.campus.trading.domain.notification.NotificationService;
 import com.campus.trading.domain.reference.PickupPointEntity;
 import com.campus.trading.domain.reference.PickupPointMapper;
 import com.campus.trading.domain.storage.StorageService;
@@ -75,6 +76,8 @@ class OrderServiceTest {
     @Mock
     private ItemCacheEvictor itemCacheEvictor;
     @Mock
+    private NotificationService notificationService;
+    @Mock
     private StorageService storageService;
 
     private DfaSensitiveWordFilter sensitiveWordFilter;
@@ -123,6 +126,7 @@ class OrderServiceTest {
                 distributedLock,
                 stateRedisTemplate,
                 itemCacheEvictor,
+                notificationService,
                 storageService,
                 sensitiveWordFilter,
                 orderProperties,
