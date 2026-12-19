@@ -5,6 +5,9 @@ import HomeView from '@/views/HomeView.vue'
 import LoginView from '@/views/LoginView.vue'
 import RegisterView from '@/views/RegisterView.vue'
 import ProfileView from '@/views/ProfileView.vue'
+import ItemDetailView from '@/views/ItemDetailView.vue'
+import PublishItemView from '@/views/PublishItemView.vue'
+import MyItemsView from '@/views/MyItemsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -14,6 +17,10 @@ const router = createRouter({
       component: MainLayout,
       children: [
         { path: '', name: 'home', component: HomeView },
+        { path: 'items/:id', name: 'item-detail', component: ItemDetailView },
+        { path: 'publish', name: 'publish', component: PublishItemView, meta: { requiresAuth: true } },
+        { path: 'items/:id/edit', name: 'item-edit', component: PublishItemView, meta: { requiresAuth: true } },
+        { path: 'me/items', name: 'my-items', component: MyItemsView, meta: { requiresAuth: true } },
         { path: 'login', name: 'login', component: LoginView },
         { path: 'register', name: 'register', component: RegisterView },
         {

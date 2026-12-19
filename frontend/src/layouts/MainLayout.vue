@@ -25,6 +25,10 @@ async function handleLogout() {
         <nav class="nav-actions">
           <router-link to="/" class="nav-link">闲置广场</router-link>
           <template v-if="auth.isAuthenticated">
+            <el-button size="small" type="primary" @click="router.push({ name: 'publish' })">
+              发布闲置
+            </el-button>
+            <router-link to="/me/items" class="nav-link">我的闲置</router-link>
             <router-link to="/me" class="nav-link">
               {{ auth.user?.nickname || '个人中心' }}
             </router-link>
