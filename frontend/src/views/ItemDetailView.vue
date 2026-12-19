@@ -10,8 +10,10 @@ import {
   onShelfItemApi,
   type ItemDetail
 } from '@/api/items'
+import { createOrderApi, issueIdempotencyTokenApi } from '@/api/orders'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
 import { useAuthStore } from '@/stores/auth'
+import { shouldShowQuantityStepper } from './orderActions'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,7 +24,17 @@ const item = ref<ItemDetail | null>(null)
 const activeImage = ref('')
 const reference = ref<BootstrapReference>({ colleges: [], categories: [], pickupPoints: [] })
 
+const orderDialogVisible = ref(false)
+const preparingOrder = ref(false)
+const submittingOrder = ref(false)
+const idempotencyKey = ref('')
+const orderQuantity = ref(1)
+const orderPickupPointId = ref<number | null>(null)
+const orderMeetupNote = ref('')
+
 const isOwner = computed(() => Boolean(auth.user && item.value && auth.user.id === item.value.sellerId))
+const canBook = computed(() => Boolean(item.value && item.value.status === 'ON_SALE' && item.value.stock > 0))
+const showQuantityStepper = computed(() => shouldShowQuantityStepper(item.value?.stock ?? 0))
 
 const collegeName = computed(
   () => reference.value.colleges.find((c) => c.id === item.value?.collegeId)?.name || '学院'
@@ -73,6 +85,61 @@ async function handleToggleShelf() {
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '操作失败')
+  }
+}
+
+async function openBookingDialog() {
+  if (!item.value) return
+  if (!auth.isAuthenticated) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  orderQuantity.value = 1
+  orderPickupPointId.value = item.value.pickupPointId
+  orderMeetupNote.value = ''
+  idempotencyKey.value = ''
+  orderDialogVisible.value = true
+  preparingOrder.value = true
+  try {
+    const res = await issueIdempotencyTokenApi()
+    idempotencyKey.value = res.token
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    ElMessage.error(msg || '获取防重提交令牌失败，请稍后重试')
+    orderDialogVisible.value = false
+  } finally {
+    preparingOrder.value = false
+  }
+}
+
+async function handleSubmitOrder() {
+  if (!item.value || !idempotencyKey.value) return
+  submittingOrder.value = true
+  try {
+    const created = await createOrderApi(
+      {
+        itemId: item.value.id,
+        quantity: orderQuantity.value,
+        pickupPointId: orderPickupPointId.value,
+        meetupTimeNote: orderMeetupNote.value.trim() || null
+      },
+      idempotencyKey.value
+    )
+    orderDialogVisible.value = false
+    ElMessage.success('预订锁单成功！等待卖家确认面交')
+    router.push({ name: 'order-detail', params: { id: created.id } })
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    ElMessage.error(msg || '预订失败，商品可能已被抢先预订')
+    await loadDetail()
+    try {
+      const refreshed = await issueIdempotencyTokenApi()
+      idempotencyKey.value = refreshed.token
+    } catch {
+      orderDialogVisible.value = false
+    }
+  } finally {
+    submittingOrder.value = false
   }
 }
 
@@ -146,8 +213,13 @@ onMounted(loadDetail)
               </el-button>
             </template>
             <template v-else>
-              <el-button type="primary" size="large" disabled>
-                预订锁单面交（Phase 3 订单并发模块上线）
+              <el-button
+                type="primary"
+                size="large"
+                :disabled="!canBook"
+                @click="openBookingDialog"
+              >
+                {{ canBook ? '立即预订锁单（校内面交）' : '暂不可预订' }}
               </el-button>
             </template>
           </div>
@@ -158,6 +230,50 @@ onMounted(loadDetail)
       <h3>商品详情描述</h3>
       <p class="desc-text">{{ item.description }}</p>
     </el-card>
+
+    <el-dialog v-model="orderDialogVisible" title="确认预订锁单（无在线支付）" width="460px">
+      <div v-if="item" v-loading="preparingOrder">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="本平台不提供在线支付：锁单成功后请在 24 小时内等待卖家接单，并于校内自提点当面验货付款。"
+          class="mb-12"
+        />
+        <el-form label-position="top">
+          <el-form-item label="商品">
+            <strong>{{ item.title }}</strong>（单价 ¥{{ item.price }}）
+          </el-form-item>
+          <el-form-item v-if="showQuantityStepper" label="预订数量">
+            <el-input-number v-model="orderQuantity" :min="1" :max="item.stock" />
+          </el-form-item>
+          <el-form-item label="约定校内自提点">
+            <el-select v-model="orderPickupPointId" style="width: 100%">
+              <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="期望面交时间备注（选填）">
+            <el-input
+              v-model="orderMeetupNote"
+              maxlength="120"
+              show-word-limit
+              placeholder="例如：今天下午下课后 5 点图书馆南门"
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="orderDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submittingOrder"
+          :disabled="preparingOrder || !idempotencyKey"
+          @click="handleSubmitOrder"
+        >
+          确认锁单（¥{{ item ? (Number(item.price) * orderQuantity).toFixed(2) : '0.00' }}）
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 

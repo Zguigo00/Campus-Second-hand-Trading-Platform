@@ -8,6 +8,8 @@ import ProfileView from '@/views/ProfileView.vue'
 import ItemDetailView from '@/views/ItemDetailView.vue'
 import PublishItemView from '@/views/PublishItemView.vue'
 import MyItemsView from '@/views/MyItemsView.vue'
+import MyOrdersView from '@/views/MyOrdersView.vue'
+import OrderDetailView from '@/views/OrderDetailView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -21,6 +23,8 @@ const router = createRouter({
         { path: 'publish', name: 'publish', component: PublishItemView, meta: { requiresAuth: true } },
         { path: 'items/:id/edit', name: 'item-edit', component: PublishItemView, meta: { requiresAuth: true } },
         { path: 'me/items', name: 'my-items', component: MyItemsView, meta: { requiresAuth: true } },
+        { path: 'orders', name: 'orders', component: MyOrdersView, meta: { requiresAuth: true } },
+        { path: 'orders/:id', name: 'order-detail', component: OrderDetailView, meta: { requiresAuth: true } },
         { path: 'login', name: 'login', component: LoginView },
         { path: 'register', name: 'register', component: RegisterView },
         {

@@ -29,6 +29,7 @@ async function handleLogout() {
               发布闲置
             </el-button>
             <router-link to="/me/items" class="nav-link">我的闲置</router-link>
+            <router-link to="/orders" class="nav-link">我的订单</router-link>
             <router-link to="/me" class="nav-link">
               {{ auth.user?.nickname || '个人中心' }}
             </router-link>
