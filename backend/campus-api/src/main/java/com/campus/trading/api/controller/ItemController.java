@@ -7,10 +7,14 @@ import com.campus.trading.common.api.PageResult;
 import com.campus.trading.common.api.Result;
 import com.campus.trading.common.ratelimit.RateLimit;
 import com.campus.trading.common.ratelimit.RateLimitKeyType;
+import com.campus.trading.domain.item.ItemCondition;
 import com.campus.trading.domain.item.ItemDetailData;
+import com.campus.trading.domain.item.ItemQueryService;
+import com.campus.trading.domain.item.ItemSearchQuery;
 import com.campus.trading.domain.item.ItemService;
 import com.campus.trading.domain.item.ItemStatus;
 import com.campus.trading.domain.item.ItemSummaryData;
+import com.campus.trading.domain.user.UserRole;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,14 +27,53 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/items")
 public class ItemController {
 
     private final ItemService itemService;
+    private final ItemQueryService itemQueryService;
 
-    public ItemController(ItemService itemService) {
+    public ItemController(ItemService itemService, ItemQueryService itemQueryService) {
         this.itemService = itemService;
+        this.itemQueryService = itemQueryService;
+    }
+
+    @GetMapping
+    public Result<PageResult<ItemSummaryData>> search(
+            @RequestParam(value = "categoryId", required = false) Long categoryId,
+            @RequestParam(value = "collegeId", required = false) Long collegeId,
+            @RequestParam(value = "pickupPointId", required = false) Long pickupPointId,
+            @RequestParam(value = "condition", required = false) ItemCondition condition,
+            @RequestParam(value = "minPrice", required = false) BigDecimal minPrice,
+            @RequestParam(value = "maxPrice", required = false) BigDecimal maxPrice,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "sort", defaultValue = "LATEST") ItemSearchQuery.SortBy sort,
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "12") int size
+    ) {
+        ItemSearchQuery query = new ItemSearchQuery(
+                categoryId, collegeId, pickupPointId, condition, minPrice, maxPrice, keyword, sort, page, size
+        );
+        return Result.ok(itemQueryService.searchItems(query));
+    }
+
+    @GetMapping("/hot")
+    public Result<List<ItemSummaryData>> hot(@RequestParam(value = "limit", defaultValue = "8") int limit) {
+        return Result.ok(itemQueryService.listHotItems(limit));
+    }
+
+    @GetMapping("/{id:\\d+}")
+    public Result<ItemDetailData> detail(
+            @PathVariable("id") Long id,
+            @AuthenticationPrincipal AuthenticatedUser principal
+    ) {
+        Long viewerId = principal != null ? principal.userId() : null;
+        boolean isAdmin = principal != null && principal.role() == UserRole.ADMIN;
+        return Result.ok(itemQueryService.getItemDetail(id, viewerId, isAdmin));
     }
 
     @PostMapping

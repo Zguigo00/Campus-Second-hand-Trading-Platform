@@ -1,0 +1,100 @@
+package com.campus.trading.api.controller;
+
+import com.campus.trading.api.advice.GlobalExceptionHandler;
+import com.campus.trading.api.config.SecurityConfig;
+import com.campus.trading.api.security.JwtAuthenticationFilter;
+import com.campus.trading.common.api.ErrorCode;
+import com.campus.trading.common.api.PageResult;
+import com.campus.trading.common.security.JwtProperties;
+import com.campus.trading.common.security.JwtTokenProvider;
+import com.campus.trading.common.web.TraceIdFilter;
+import com.campus.trading.domain.auth.AuthService;
+import com.campus.trading.domain.item.ItemCondition;
+import com.campus.trading.domain.item.ItemDetailData;
+import com.campus.trading.domain.item.ItemQueryService;
+import com.campus.trading.domain.item.ItemService;
+import com.campus.trading.domain.item.ItemStatus;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = ItemController.class)
+@Import({
+        SecurityConfig.class,
+        JwtAuthenticationFilter.class,
+        GlobalExceptionHandler.class,
+        TraceIdFilter.class,
+        ItemControllerSecurityTest.JwtTestConfig.class
+})
+class ItemControllerSecurityTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthService authService;
+
+    @MockitoBean
+    private ItemService itemService;
+
+    @MockitoBean
+    private ItemQueryService itemQueryService;
+
+    @Test
+    void publicSearchHotAndDetailAreAccessibleWithoutAuth() throws Exception {
+        when(itemQueryService.searchItems(any())).thenReturn(new PageResult<>(List.of(), 0, 1, 12));
+        when(itemQueryService.listHotItems(8)).thenReturn(List.of());
+        when(itemQueryService.getItemDetail(eq(10L), eq(null), eq(false))).thenReturn(
+                new ItemDetailData(10L, 1L, "同学A", 100, 1L, 1L, 1L, "高数", "书",
+                        new BigDecimal("19.90"), null, ItemCondition.GOOD, ItemStatus.ON_SALE,
+                        1, 0, 5L, List.of("items/1/a.jpg"), List.of("https://img.example.com/items/1/a.jpg"),
+                        LocalDateTime.now(), LocalDateTime.now())
+        );
+
+        mockMvc.perform(get("/api/items")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0));
+        mockMvc.perform(get("/api/items/hot")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0));
+        mockMvc.perform(get("/api/items/10")).andExpect(status().isOk()).andExpect(jsonPath("$.data.title").value("高数"));
+    }
+
+    @Test
+    void myItemsAndCreateRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/items/mine"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(ErrorCode.UNAUTHORIZED.getCode()));
+
+        mockMvc.perform(post("/api/items")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(ErrorCode.UNAUTHORIZED.getCode()));
+    }
+
+    @TestConfiguration
+    static class JwtTestConfig {
+        @Bean
+        JwtTokenProvider jwtTokenProvider() {
+            JwtProperties props = new JwtProperties();
+            props.setSecret("item-controller-test-secret-key-at-least-32-bytes");
+            props.setAccessTtlSeconds(1800);
+            return new JwtTokenProvider(props);
+        }
+    }
+}
