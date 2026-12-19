@@ -40,6 +40,20 @@ export const browserTokenStorage: TokenStorage = {
   }
 }
 
+const globalAuthClearedHandlers = new Set<() => void>()
+
+export function registerAuthClearedHandler(handler: () => void): () => void {
+  globalAuthClearedHandlers.add(handler)
+  return () => {
+    globalAuthClearedHandlers.delete(handler)
+  }
+}
+
+function notifyAuthCleared(localHandler?: () => void) {
+  localHandler?.()
+  globalAuthClearedHandlers.forEach((fn) => fn())
+}
+
 interface RetryableConfig extends InternalAxiosRequestConfig {
   _retried?: boolean
 }
@@ -86,7 +100,8 @@ export function createHttpClient(options: HttpClientOptions): AxiosInstance {
       const isAuthEndpoint =
         url.includes('/api/auth/login') ||
         url.includes('/api/auth/register') ||
-        url.includes('/api/auth/refresh')
+        url.includes('/api/auth/refresh') ||
+        url.includes('/api/auth/logout')
 
       if (status !== 401 || !original || original._retried || isAuthEndpoint) {
         return Promise.reject(error)
@@ -95,7 +110,7 @@ export function createHttpClient(options: HttpClientOptions): AxiosInstance {
       const currentRefreshToken = storage.getRefreshToken()
       if (!currentRefreshToken) {
         storage.clear()
-        onAuthCleared?.()
+        notifyAuthCleared(onAuthCleared)
         return Promise.reject(error)
       }
 
@@ -117,7 +132,7 @@ export function createHttpClient(options: HttpClientOptions): AxiosInstance {
             })
             .catch((refreshErr) => {
               storage.clear()
-              onAuthCleared?.()
+              notifyAuthCleared(onAuthCleared)
               throw refreshErr
             })
             .finally(() => {

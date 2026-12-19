@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
-import { createHttpClient, type TokenStorage } from '../http'
+import { createHttpClient, registerAuthClearedHandler, type TokenStorage } from '../http'
 
 describe('createHttpClient single-flight 401 refresh queue', () => {
   it('triggers only one refresh call for concurrent 401 responses and replays all queued requests', async () => {
@@ -124,5 +124,69 @@ describe('createHttpClient single-flight 401 refresh queue', () => {
 
     await expect(client.get('/api/users/me')).rejects.toThrow()
     expect(cleared).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not trigger silent refresh when /api/auth/logout returns 401', async () => {
+    let refreshCalls = 0
+    const storage: TokenStorage = {
+      getAccessToken: () => 'expired-access-token',
+      getRefreshToken: () => 'live-refresh-token',
+      setTokens: vi.fn(),
+      clear: vi.fn()
+    }
+
+    const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
+      if (config.url === '/api/auth/refresh') {
+        refreshCalls++
+      }
+      throw Object.assign(new Error('Unauthorized'), {
+        isAxiosError: true,
+        config,
+        response: {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+          data: { code: 40101, message: 'Access token expired', data: null }
+        }
+      })
+    }
+
+    const client = createHttpClient({ baseURL: 'http://localhost:8080', storage, adapter })
+
+    await expect(client.post('/api/auth/logout', { refreshToken: 'live-refresh-token' })).rejects.toThrow()
+    expect(refreshCalls).toBe(0)
+  })
+
+  it('invokes global registered auth-cleared handler when refresh fails', async () => {
+    const handler = vi.fn()
+    const unregister = registerAuthClearedHandler(handler)
+    const storage: TokenStorage = {
+      getAccessToken: () => 'expired-access',
+      getRefreshToken: () => 'revoked-refresh',
+      setTokens: vi.fn(),
+      clear: vi.fn()
+    }
+    const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
+      throw Object.assign(new Error('Unauthorized'), {
+        isAxiosError: true,
+        config,
+        response: {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+          data: { code: 40100, message: 'Unauthorized', data: null }
+        }
+      })
+    }
+
+    try {
+      const client = createHttpClient({ baseURL: 'http://localhost:8080', storage, adapter })
+      await expect(client.get('/api/users/me')).rejects.toThrow()
+      expect(handler).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+    }
   })
 })

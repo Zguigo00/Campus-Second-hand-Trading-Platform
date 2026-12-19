@@ -10,6 +10,7 @@ import com.campus.trading.domain.user.UserMapper;
 import com.campus.trading.domain.user.UserRole;
 import com.campus.trading.domain.user.UserStatus;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -17,13 +18,15 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.UUID;
 
 @Service
 public class AuthService {
 
+    public static final ZoneId APP_ZONE = ZoneId.of("Asia/Shanghai");
     private static final String REFRESH_KEY_PREFIX = "auth:refresh:";
     private static final String VALID_AFTER_PREFIX = "user:token_valid_after:";
     private static final String STATE_BANNED = "BANNED";
@@ -70,7 +73,7 @@ public class AuthService {
             throw new BusinessException(ErrorCode.CONFLICT, "Student number or email already registered");
         }
 
-        Instant initialValidAfter = Instant.now().minusSeconds(1);
+        Instant initialValidAfter = Instant.now().truncatedTo(ChronoUnit.MILLIS).minusSeconds(1);
         UserEntity user = new UserEntity();
         user.setStudentNo(normalizedStudentNo);
         user.setEmail(normalizedEmail);
@@ -85,9 +88,13 @@ public class AuthService {
         user.setCreditScore(100);
         user.setPositiveReviews(0);
         user.setTotalReviews(0);
-        user.setTokenValidAfter(LocalDateTime.ofInstant(initialValidAfter, ZoneOffset.UTC));
+        user.setTokenValidAfter(LocalDateTime.ofInstant(initialValidAfter, APP_ZONE));
 
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException ex) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Student number or email already registered");
+        }
         cacheActiveValidAfter(user.getId(), initialValidAfter);
         return issueTokens(user);
     }
@@ -114,12 +121,28 @@ public class AuthService {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Missing refresh token");
         }
-        String storedUserId = stateRedisTemplate.opsForValue().getAndDelete(REFRESH_KEY_PREFIX + refreshToken);
-        if (storedUserId == null || storedUserId.isBlank()) {
+        String storedPayload = stateRedisTemplate.opsForValue().getAndDelete(REFRESH_KEY_PREFIX + refreshToken);
+        if (storedPayload == null || storedPayload.isBlank()) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Invalid or expired refresh token");
         }
 
-        Long userId = Long.parseLong(storedUserId);
+        String[] parts = storedPayload.split(":");
+        if (parts.length != 2) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "Malformed refresh token state");
+        }
+        Long userId;
+        Instant issuedAt;
+        try {
+            userId = Long.parseLong(parts[0]);
+            issuedAt = Instant.ofEpochMilli(Long.parseLong(parts[1]));
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "Malformed refresh token state");
+        }
+
+        if (!isAccessTokenValid(userId, issuedAt)) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "Refresh token has been revoked");
+        }
+
         UserEntity user = getActiveUser(userId);
         return issueTokens(user);
     }
@@ -132,10 +155,10 @@ public class AuthService {
     }
 
     public void revokeAccessTokens(Long userId) {
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         UserEntity user = userMapper.selectById(userId);
         if (user != null) {
-            user.setTokenValidAfter(LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+            user.setTokenValidAfter(LocalDateTime.ofInstant(now, APP_ZONE));
             userMapper.updateById(user);
             if (user.getStatus() == UserStatus.BANNED) {
                 stateRedisTemplate.opsForValue().set(tokenValidAfterKey(userId), STATE_BANNED, Duration.ofDays(7));
@@ -154,7 +177,7 @@ public class AuthService {
                 return false;
             }
             Instant validAfter = user.getTokenValidAfter() != null
-                    ? user.getTokenValidAfter().toInstant(ZoneOffset.UTC)
+                    ? user.getTokenValidAfter().atZone(APP_ZONE).toInstant()
                     : Instant.EPOCH;
             cacheActiveValidAfter(userId, validAfter);
             return !issuedAt.isBefore(validAfter);
@@ -182,11 +205,12 @@ public class AuthService {
     }
 
     private AuthTokens issueTokens(UserEntity user) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         String accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getRole().name());
         String refreshToken = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         stateRedisTemplate.opsForValue().set(
                 REFRESH_KEY_PREFIX + refreshToken,
-                String.valueOf(user.getId()),
+                user.getId() + ":" + now.toEpochMilli(),
                 Duration.ofSeconds(jwtProperties.getRefreshTtlSeconds())
         );
         return new AuthTokens(accessToken, refreshToken, jwtProperties.getAccessTtlSeconds(), user);
@@ -195,7 +219,7 @@ public class AuthService {
     private void cacheActiveValidAfter(Long userId, Instant validAfter) {
         stateRedisTemplate.opsForValue().set(
                 tokenValidAfterKey(userId),
-                STATE_ACTIVE_PREFIX + validAfter.toEpochMilli(),
+                STATE_ACTIVE_PREFIX + validAfter.truncatedTo(ChronoUnit.MILLIS).toEpochMilli(),
                 Duration.ofDays(7)
         );
     }

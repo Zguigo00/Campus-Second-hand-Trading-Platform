@@ -10,12 +10,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 
 @Component
@@ -63,10 +64,17 @@ public class AdminBootstrapRunner implements ApplicationRunner {
         admin.setCreditScore(100);
         admin.setPositiveReviews(0);
         admin.setTotalReviews(0);
-        admin.setTokenValidAfter(LocalDateTime.ofInstant(Instant.now().minusSeconds(1), ZoneOffset.UTC));
+        admin.setTokenValidAfter(LocalDateTime.ofInstant(
+                Instant.now().truncatedTo(ChronoUnit.MILLIS).minusSeconds(1),
+                AuthService.APP_ZONE
+        ));
 
-        userMapper.insert(admin);
-        log.info("Bootstrapped initial ADMIN account from environment configuration");
+        try {
+            userMapper.insert(admin);
+            log.info("Bootstrapped initial ADMIN account from environment configuration");
+        } catch (DuplicateKeyException ex) {
+            log.info("Bootstrap admin already created concurrently, skipping");
+        }
     }
 
     private boolean isBlank(String value) {

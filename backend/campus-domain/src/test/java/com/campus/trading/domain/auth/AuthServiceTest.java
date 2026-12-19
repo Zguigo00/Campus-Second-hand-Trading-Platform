@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -21,7 +22,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -145,6 +147,61 @@ class AuthServiceTest {
         assertThat(bannedValid).isFalse();
     }
 
+    @Test
+    void refreshRejectsTokenIssuedBeforeLogout() {
+        UserEntity user = activeUser(500L, Instant.now().minusSeconds(60));
+        when(userMapper.selectOne(any())).thenReturn(user);
+        when(userMapper.selectById(500L)).thenReturn(user);
+
+        AuthService.AuthTokens sessionA = authService.login("2026000500", "Secret123!", "tok", "127.0.0.1");
+        AuthService.AuthTokens sessionB = authService.login("2026000500", "Secret123!", "tok", "127.0.0.1");
+
+        // Logout session A revokes all earlier sessions via token_valid_after
+        authService.logout(500L, sessionA.refreshToken());
+
+        // Advance valid_after slightly in case both occurred in same millisecond
+        fakeStateStore.put(
+                AuthService.tokenValidAfterKey(500L),
+                "ACTIVE:" + Instant.now().plusMillis(50).toEpochMilli()
+        );
+
+        assertThatThrownBy(() -> authService.refresh(sessionB.refreshToken()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
+    }
+
+    @Test
+    void tokenValidAfterUsesAsiaShanghaiZoneAndMillisecondPrecision() {
+        Instant before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        UserEntity user = activeUser(600L, before.minusSeconds(60));
+        when(userMapper.selectById(600L)).thenReturn(user);
+
+        authService.revokeAccessTokens(600L);
+
+        ArgumentCaptor<UserEntity> captor = ArgumentCaptor.forClass(UserEntity.class);
+        verify(userMapper).updateById(captor.capture());
+        LocalDateTime persisted = captor.getValue().getTokenValidAfter();
+        Instant persistedAsShanghai = persisted.atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+
+        assertThat(persistedAsShanghai).isBetween(before, Instant.now().plusSeconds(1));
+        assertThat(persisted.getNano() % 1_000_000).isZero();
+    }
+
+    @Test
+    void registerMapsDuplicateKeyExceptionToConflict() {
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        when(userMapper.insert(any(UserEntity.class))).thenThrow(new DuplicateKeyException("Duplicate entry"));
+
+        assertThatThrownBy(() -> authService.register(
+                new AuthService.RegisterCommand("20260099", "dup@campus.edu.cn", "Secret123!", "重复", 1L, null, null, 1L, "tok"),
+                "127.0.0.1"
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
     private UserEntity activeUser(Long id, Instant tokenValidAfter) {
         UserEntity user = new UserEntity();
         user.setId(id);
@@ -155,7 +212,7 @@ class AuthServiceTest {
         user.setRole(UserRole.STUDENT);
         user.setStatus(UserStatus.ACTIVE);
         user.setCreditScore(100);
-        user.setTokenValidAfter(LocalDateTime.ofInstant(tokenValidAfter, ZoneOffset.UTC));
+        user.setTokenValidAfter(LocalDateTime.ofInstant(tokenValidAfter, ZoneId.of("Asia/Shanghai")));
         return user;
     }
 }

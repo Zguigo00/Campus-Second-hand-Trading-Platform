@@ -4,11 +4,15 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { fetchBootstrapReference, type BootstrapReference } from '@/api/reference'
+import TurnstileWidget from '@/components/TurnstileWidget.vue'
+import { isTurnstileConfigured } from '@/components/turnstile'
 
 const router = useRouter()
 const auth = useAuthStore()
 
 const submitting = ref(false)
+const turnstileEnabled = isTurnstileConfigured(import.meta.env.VITE_TURNSTILE_SITE_KEY)
+const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 const refData = ref<BootstrapReference>({ colleges: [], categories: [], pickupPoints: [] })
 
 const form = reactive({
@@ -19,7 +23,8 @@ const form = reactive({
   collegeId: undefined as number | undefined,
   major: '',
   grade: '',
-  defaultPickupPointId: undefined as number | undefined
+  defaultPickupPointId: undefined as number | undefined,
+  turnstileToken: ''
 })
 
 onMounted(async () => {
@@ -35,6 +40,10 @@ async function handleSubmit() {
     ElMessage.warning('请完整填写必填项（密码至少 8 位）')
     return
   }
+  if (turnstileEnabled && !form.turnstileToken) {
+    ElMessage.warning('请先完成人机安全验证')
+    return
+  }
   submitting.value = true
   try {
     await auth.register({
@@ -45,11 +54,13 @@ async function handleSubmit() {
       collegeId: form.collegeId ?? null,
       major: form.major.trim() || undefined,
       grade: form.grade.trim() || undefined,
-      defaultPickupPointId: form.defaultPickupPointId ?? null
+      defaultPickupPointId: form.defaultPickupPointId ?? null,
+      turnstileToken: form.turnstileToken || undefined
     })
     ElMessage.success('注册成功')
     router.push({ name: 'profile' })
   } catch (err: unknown) {
+    turnstileRef.value?.reset()
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
     ElMessage.error(msg || '注册失败')
   } finally {
@@ -85,6 +96,7 @@ async function handleSubmit() {
             <el-option v-for="p in refData.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
+        <TurnstileWidget ref="turnstileRef" v-model="form.turnstileToken" action="register" />
         <el-button type="primary" native-type="submit" :loading="submitting" style="width: 100%">
           立即注册
         </el-button>

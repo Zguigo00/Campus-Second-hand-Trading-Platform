@@ -1,3 +1,23 @@
+spring:
+  datasource:
+    password: ${MYSQL_PASSWORD}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  turnstile:
+    enabled: ${TURNSTILE_ENABLED:true}
+    secret: ${TURNSTILE_SECRET}
+    allowed-hostnames: ${TURNSTILE_ALLOWED_HOSTNAMES}
+  storage:
+    endpoint: ${STORAGE_ENDPOINT}
+    access-key: ${STORAGE_ACCESS_KEY}
+    secret-key: ${STORAGE_SECRET_KEY}
+    public-base-url: ${STORAGE_PUBLIC_BASE_URL}
+    path-style-access: ${STORAGE_PATH_STYLE:false}
+
 springdoc:
   api-docs:
     enabled: false

@@ -48,13 +48,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function clearLocalSession() {
+    browserTokenStorage.clear()
+    user.value = null
+    accessToken.value = null
+  }
+
   async function logout() {
     try {
       await logoutApi(browserTokenStorage.getRefreshToken())
+    } catch {
+      // Even if access token expired (401), local session must still be cleared
     } finally {
-      browserTokenStorage.clear()
-      user.value = null
-      accessToken.value = null
+      clearLocalSession()
     }
   }
 
@@ -66,6 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     loadProfile,
+    clearLocalSession,
     logout
   }
 })
