@@ -74,6 +74,13 @@ app:
       password: ${REDIS_STATE_PASSWORD:}
       database: 0
       timeout-ms: 3000
+  order:
+    confirm-timeout: ${APP_ORDER_CONFIRM_TIMEOUT:PT24H}
+    meetup-timeout: ${APP_ORDER_MEETUP_TIMEOUT:P7D}
+    lock-ttl: PT10S
+    schedulers-enabled: ${APP_ORDER_SCHEDULERS_ENABLED:true}
+  messaging:
+    mode: ${APP_MESSAGING_MODE:redis}
 
 management:
   endpoints:

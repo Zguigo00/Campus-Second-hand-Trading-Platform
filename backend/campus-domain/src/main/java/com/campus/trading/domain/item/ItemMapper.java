@@ -8,4 +8,42 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
 
     @Update("UPDATE items SET view_count = view_count + #{delta} WHERE id = #{itemId}")
     int incrementViewCount(@Param("itemId") Long itemId, @Param("delta") long delta);
+
+    @Update("""
+            UPDATE items
+            SET status = CASE WHEN stock - #{quantity} = 0 THEN 'LOCKED' ELSE status END,
+                stock = stock - #{quantity},
+                locked_stock = locked_stock + #{quantity},
+                version = version + 1
+            WHERE id = #{itemId}
+              AND status = 'ON_SALE'
+              AND stock >= #{quantity}
+              AND version = #{expectedVersion}
+            """)
+    int deductStockForOrder(
+            @Param("itemId") Long itemId,
+            @Param("quantity") int quantity,
+            @Param("expectedVersion") Integer expectedVersion
+    );
+
+    @Update("""
+            UPDATE items
+            SET status = CASE WHEN status = 'LOCKED' THEN 'ON_SALE' ELSE status END,
+                stock = stock + #{quantity},
+                locked_stock = locked_stock - #{quantity},
+                version = version + 1
+            WHERE id = #{itemId}
+              AND locked_stock >= #{quantity}
+            """)
+    int releaseLockedStock(@Param("itemId") Long itemId, @Param("quantity") int quantity);
+
+    @Update("""
+            UPDATE items
+            SET status = CASE WHEN stock = 0 AND locked_stock - #{quantity} = 0 AND status IN ('LOCKED', 'ON_SALE') THEN 'SOLD' ELSE status END,
+                locked_stock = locked_stock - #{quantity},
+                version = version + 1
+            WHERE id = #{itemId}
+              AND locked_stock >= #{quantity}
+            """)
+    int consumeLockedStockOnComplete(@Param("itemId") Long itemId, @Param("quantity") int quantity);
 }
