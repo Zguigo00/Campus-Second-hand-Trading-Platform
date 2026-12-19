@@ -29,8 +29,6 @@ const total = ref(0)
 const filters = reactive({
   keyword: '',
   categoryId: undefined as number | undefined,
-  collegeId: undefined as number | undefined,
-  pickupPointId: undefined as number | undefined,
   condition: undefined as ItemCondition | undefined,
   minPrice: undefined as number | undefined,
   maxPrice: undefined as number | undefined,
@@ -47,8 +45,6 @@ async function loadItems() {
     const res = await searchItemsApi({
       keyword: filters.keyword.trim() || undefined,
       categoryId: filters.categoryId,
-      collegeId: filters.collegeId,
-      pickupPointId: filters.pickupPointId,
       condition: filters.condition,
       minPrice: filters.minPrice,
       maxPrice: filters.maxPrice,
@@ -74,8 +70,6 @@ function handleSearch() {
 function resetFilters() {
   filters.keyword = ''
   filters.categoryId = undefined
-  filters.collegeId = undefined
-  filters.pickupPointId = undefined
   filters.condition = undefined
   filters.minPrice = undefined
   filters.maxPrice = undefined
@@ -143,12 +137,6 @@ onMounted(async () => {
       />
       <el-select v-model="filters.categoryId" placeholder="全部分类" clearable @change="handleSearch">
         <el-option v-for="c in reference.categories" :key="c.id" :label="c.name" :value="c.id" />
-      </el-select>
-      <el-select v-model="filters.collegeId" placeholder="全部学院" clearable @change="handleSearch">
-        <el-option v-for="c in reference.colleges" :key="c.id" :label="c.name" :value="c.id" />
-      </el-select>
-      <el-select v-model="filters.pickupPointId" placeholder="校内自提点" clearable @change="handleSearch">
-        <el-option v-for="p in reference.pickupPoints" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>
       <el-select v-model="filters.condition" placeholder="全部成色" clearable @change="handleSearch">
         <el-option v-for="[k, label] in conditionOptions" :key="k" :label="label" :value="k" />
