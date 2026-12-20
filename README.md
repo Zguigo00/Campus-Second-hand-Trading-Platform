@@ -11,6 +11,18 @@
 
 ---
 
+## 界面预览
+
+### 校园闲置广场
+
+![校园闲置广场](./docs/images/home-preview.png)
+
+### 商品详情与线下锁单
+
+![商品详情页](./docs/images/item-detail-preview.png)
+
+---
+
 ## 系统架构
 
 生产环境采用 **Cloudflare 边缘托管 + 2C2G 容器化后端 + 零业务端口暴露** 混合架构：
@@ -96,6 +108,7 @@ flowchart LR
 │   ├── docker-compose.dev.yml   # 本地开发中间件（MySQL + 双 Redis + MinIO）
 │   ├── docker-compose.prod.yml  # 生产容器编排（含资源限额与 cloudflared）
 │   └── mysql/my.cnf             # 适配小内存环境的 MySQL 调优配置
+├── docs/images/            # README 界面预览截图
 ├── perf/                   # JMeter 缓存压测与 50 并发零超卖压测脚本及手册
 ├── .github/workflows/ci.yml # 自动测试、前端构建与 GHCR 镜像推送流水线
 ├── .env.example            # 环境变量配置模板
